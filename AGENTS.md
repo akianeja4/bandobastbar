@@ -35,3 +35,4 @@ use the editor.
 - Use protected pos_staff_roles and designated confirmed owner emails for Admin access; private salted Counter PINs supplement account passwords, and privileged actions require password reauthentication.
 - The revised Cloud register requires connectivity; unregister legacy app-shell caching and keep a same-path kill switch for returning installations.
 - Keep billing, permission and stock rules in tested pure helpers; server commands apply them to authoritative data rather than trusting client totals or roles.
+- Keep liquor bottle movements in src/lib/bottle-stock.ts, persisted with each catalog item through the existing atomic register command; this keeps sealed counts, open sources and daily reconciliation consistent.

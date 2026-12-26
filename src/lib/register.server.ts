@@ -142,6 +142,8 @@ export async function execute(client: Client, id: string, c: Command) {
       "settings",
       "tableSettings",
       "openingStock",
+      "openBottle",
+      "physicalBottle",
     ].includes(c.type) &&
     !a.isAdmin
   )

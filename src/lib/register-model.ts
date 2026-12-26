@@ -1,5 +1,13 @@
 import { z } from "zod";
 import {
+  bottleSchema,
+  bottleSizes,
+  dailyStock,
+  openBottle,
+  openSummary,
+  stockDay,
+} from "./bottle-stock";
+import {
   makeState,
   totals,
   round,
@@ -27,6 +35,7 @@ export const itemSchema = z.object({
   stock: positive,
   opening: positive,
   low: positive,
+  bottles: bottleSchema.optional(),
   variants: z
     .array(z.object({ label: z.string().trim().min(1).max(30), price: positive, ml: positive }))
     .min(1)
@@ -121,6 +130,18 @@ export const commandSchema = z.discriminatedUnion("type", [
     seats: positive.int().max(30),
   }),
   z.object({ ...base, type: z.literal("openingStock") }),
+  z.object({
+    ...base,
+    type: z.literal("openBottle"),
+    id: z.string(),
+    source: z.union([z.literal(1000), z.literal(2000)]),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("physicalBottle"),
+    id: z.string(),
+    pegs: positive.max(2000 / 30),
+  }),
   z.object({
     ...base,
     type: z.literal("add"),
@@ -234,6 +255,8 @@ export function applyCommand(
     "settings",
     "tableSettings",
     "openingStock",
+    "openBottle",
+    "physicalBottle",
   ].includes(c.type);
   if (config && !actor.isAdmin)
     throw Error("Only designated Admin accounts can edit the menu or settings.");
@@ -246,8 +269,8 @@ export function applyCommand(
   if (t?.id === "COUNTER" && c.type !== "tableSettings" && s.register.counterOwner !== actor.id)
     throw Error("Open Counter Sale with your own account verification first.");
   const deduct = (ls: Line[]) => {
-    s.catalog.items = stockAfter(s.catalog.items, ls);
-    if (s.catalog.items.some((i) => i.stock < 0))
+    s.catalog.items = stockAfter(s.catalog.items, ls, time);
+    if (s.catalog.items.some((i) => i.unit !== "ml" && i.stock < 0))
       throw Error("Insufficient stock. Ask Admin to update inventory.");
   };
   const day = indiaDay(time);
@@ -260,6 +283,31 @@ export function applyCommand(
     case "saveItem": {
       if (c.item.unit === "ml" && c.item.variants.some((v) => v.ml <= 0))
         throw Error("Each liquor measure must specify ml deduction.");
+      if (c.item.unit === "ml") {
+        if (!c.item.bottles) throw Error("Enter sealed bottle counts and choose a pouring source.");
+        if (c.item.variants.some((v) => ![30, 60, ...bottleSizes].includes(v.ml)))
+          throw Error("Use 30ml/60ml pegs or one of the six sealed bottle sizes.");
+        const previous = s.catalog.items.find((i) => i.id === c.item.id);
+        const b = c.item.bottles;
+        // Open volume and daily movements may only change through stock commands.
+        b.open = previous?.bottles?.open ? structuredClone(previous.bottles.open) : null;
+        if (previous?.bottles) {
+          const old = structuredClone(previous.bottles);
+          b.daily = dailyStock(old, time);
+          for (const size of bottleSizes) {
+            const key = String(size) as keyof typeof b.sealed;
+            b.daily.adjustments[key] += b.sealed[key] - old.sealed[key];
+          }
+        } else {
+          delete b.daily;
+          dailyStock(b, time);
+        }
+      }
+      const prior = s.catalog.items.find((i) => i.id === c.item.id);
+      if (prior?.bottles && c.item.unit !== "ml")
+        throw Error(
+          "Keep liquor in bottle-wise tracking; create a separate non-liquor item instead.",
+        );
       if (!s.catalog.categories.includes(c.item.category))
         throw Error("Create this category first.");
       if (
@@ -325,9 +373,39 @@ export function applyCommand(
       action = "Updated table seats";
       break;
     case "openingStock":
-      s.catalog.items = s.catalog.items.map((i) => ({ ...i, opening: i.stock }));
+      s.catalog.items = s.catalog.items.map((i) => {
+        if (i.bottles) {
+          if (i.bottles.daily?.day === stockDay(time))
+            throw Error(
+              "Today's bottle opening is already recorded; edit counts for a stock adjustment instead.",
+            );
+          dailyStock(i.bottles, time);
+        }
+        return { ...i, opening: i.stock };
+      });
       action = "Recorded daily opening stock";
       break;
+    case "openBottle": {
+      const item = s.catalog.items.find((i) => i.id === c.id);
+      if (!item || item.unit !== "ml" || !item.bottles)
+        throw Error("Configure this liquor item's bottle stock first.");
+      item.bottles.source = c.source;
+      openBottle(item.bottles, time);
+      action = `Opened pouring bottle: ${item.name} · ${openSummary(item.bottles)}`;
+      break;
+    }
+    case "physicalBottle": {
+      const item = s.catalog.items.find((i) => i.id === c.id);
+      if (!item?.bottles?.open || item.bottles.open.remaining <= 0)
+        throw Error("No currently open pouring bottle to check.");
+      if (c.pegs * 30 > item.bottles.open.size)
+        throw Error("Physical pegs exceed this bottle's capacity.");
+      const d = dailyStock(item.bottles, time);
+      d.physicalPegs = c.pegs;
+      d.physicalSize = item.bottles.open.size;
+      action = `Physical bottle check: ${item.name} · ${c.pegs} pegs of 30ml`;
+      break;
+    }
     case "add": {
       if (!t) break;
       if (t.lines.length >= 200) throw Error("This order has reached its line limit.");
@@ -450,6 +528,14 @@ export function applyCommand(
     }
     case "settle": {
       if (!t?.lines.length) throw Error("No order to settle.");
+      if (c.mode === "Equally") {
+        // Split the charge, never a physical sealed bottle or its stock movement.
+        const bottleLines = t.lines.filter((l) =>
+          s.catalog.items.some((i) => i.id === l.itemId && i.unit === "ml"),
+        );
+        deduct(bottleLines.map((l) => ({ ...l, qty: Math.max(0, l.qty - l.sent) })));
+        bottleLines.forEach((l) => (l.sent = l.qty));
+      }
       let lines =
         c.mode === "By item"
           ? t.lines.filter((l) => c.ids.includes(l.id))

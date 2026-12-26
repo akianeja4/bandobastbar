@@ -73,6 +73,20 @@ import {
 } from "@/lib/pos";
 import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
 import { removeLegacyOffline } from "@/lib/offline";
+import {
+  bottleSizes,
+  newBottleStock,
+  sealedSummary,
+  openSummary,
+  type BottleCounts,
+  sizeName,
+} from "@/lib/bottle-stock";
+import { BottleInventory, bottleSheetRows } from "./bottle-inventory";
+const isLowStock = (i: Item) =>
+  i.unit === "ml"
+    ? !i.bottles ||
+      bottleSizes.some((size) => i.bottles!.sealed[String(size) as keyof BottleCounts] <= i.low)
+    : i.stock <= i.low;
 export const views = [
   "floor",
   "menu",
@@ -591,20 +605,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     setModal(split ? "split" : "payment");
   }
   const stockExport = () =>
-    download(
-      csv([
-        ["Item", "Unit", "Opening", "Closing", "Used", "30ml pegs"],
-        ...catalog.items.map((i) => [
-          i.name,
-          i.unit,
-          i.opening,
-          i.stock,
-          i.opening - i.stock,
-          i.unit === "ml" ? Math.floor(i.stock / 30) : "",
-        ]),
-      ]),
-      "bandobast-stock.csv",
-    );
+    download(csv(bottleSheetRows(catalog.items, Date.now())), "bandobast-stock.csv");
   const locked = (
     <div className="empty-state">
       <LockKeyhole size={32} />
@@ -995,8 +996,8 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                           </small>
                           <div>
                             <b>{money(i.variants[0]?.price ?? i.price)}</b>
-                            <span className={i.stock <= i.low ? "low-text" : ""}>
-                              {i.stock <= i.low ? "Low stock" : "In stock"}
+                            <span className={isLowStock(i) ? "low-text" : ""}>
+                              {isLowStock(i) ? "Low stock" : "In stock"}
                             </span>
                           </div>
                         </button>
@@ -1023,7 +1024,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 <div className="inventory-summary">
                   <span>{catalog.items.length} menu items</span>
                   <span className="low-text">
-                    {catalog.items.filter((i) => i.stock <= i.low).length} low-stock alerts
+                    {catalog.items.filter((i) => isLowStock(i)).length} low-stock alerts
                   </span>
                   <Btn disabled={!can} onClick={stockExport}>
                     <Download size={16} /> Stock sheet
@@ -1034,6 +1035,13 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     </Btn>
                   )}
                 </div>
+                <BottleInventory
+                  items={catalog.items}
+                  isAdmin={isAdmin}
+                  busy={busy}
+                  onOpen={(id, source) => send({ ...base, type: "openBottle", id, source })}
+                  onCheck={(id, pegs) => send({ ...base, type: "physicalBottle", id, pegs })}
+                />
                 {catalog.items.length ? (
                   <div className="data-card inventory-card">
                     <div className="inventory-head">
@@ -1050,8 +1058,12 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                           <small>{i.category}</small>
                         </div>
                         <span>{money(i.price)}</span>
-                        <span className={i.stock <= i.low ? "low-text" : ""}>
-                          {i.stock} {i.unit}
+                        <span className={isLowStock(i) ? "low-text" : ""}>
+                          {i.unit === "ml"
+                            ? i.bottles
+                              ? sealedSummary(i.bottles) + " | " + openSummary(i.bottles)
+                              : "Configure bottle counts"
+                            : `${i.stock} ${i.unit}`}
                         </span>
                         <span>{i.tax}%</span>
                         {isAdmin ? (
@@ -2649,10 +2661,12 @@ function ItemEditor({
       <Choice
         label="Stock unit"
         value={item.unit}
-        onChange={(v) => change({ unit: v })}
+        onChange={(v) =>
+          change({ unit: v, ...(v === "ml" ? { bottles: item.bottles ?? newBottleStock() } : {}) })
+        }
         options={["ml", "bottle", "can", "plate", "piece", "glass"].map((v) => ({
           value: v,
-          label: v,
+          label: v === "ml" ? "Liquor — bottle-wise stock" : v,
         }))}
       />
       <div className="form-two">
@@ -2662,12 +2676,14 @@ function ItemEditor({
           onChange={(v) => change({ price: Number(v) })}
           type="number"
         />
-        <Field
-          label="Current stock"
-          value={item.stock}
-          onChange={(v) => change({ stock: Number(v), opening: Number(v) })}
-          type="number"
-        />
+        {item.unit !== "ml" && (
+          <Field
+            label="Current stock"
+            value={item.stock}
+            onChange={(v) => change({ stock: Number(v), opening: Number(v) })}
+            type="number"
+          />
+        )}
         <Field
           label="Low stock threshold"
           value={item.low}
@@ -2681,6 +2697,63 @@ function ItemEditor({
           type="number"
         />
       </div>
+      {item.unit === "ml" && (
+        <>
+          <h3>Sealed bottle counts</h3>
+          <div className="form-two">
+            {bottleSizes.map((size) => (
+              <Field
+                key={size}
+                label={`${sizeName(size)} sealed bottles`}
+                type="number"
+                value={item.bottles?.sealed[String(size) as keyof BottleCounts] ?? 0}
+                onChange={(value) => {
+                  const b = item.bottles ?? newBottleStock();
+                  change({
+                    bottles: { ...b, sealed: { ...b.sealed, [String(size)]: Number(value) } },
+                  });
+                }}
+              />
+            ))}
+          </div>
+          <Choice
+            label="Pouring bottle source"
+            value={String(item.bottles?.source ?? 2000)}
+            onChange={(value) =>
+              change({
+                bottles: {
+                  ...(item.bottles ?? newBottleStock()),
+                  source: Number(value) as 1000 | 2000,
+                },
+              })
+            }
+            options={[
+              { value: "1000", label: "1L" },
+              { value: "2000", label: "2L" },
+            ]}
+          />
+          <Choice
+            label="Open bottle display"
+            value={item.bottles?.display ?? "pegs"}
+            onChange={(value) =>
+              change({
+                bottles: {
+                  ...(item.bottles ?? newBottleStock()),
+                  display: value as "pegs" | "levels",
+                },
+              })
+            }
+            options={[
+              { value: "pegs", label: "Exact full 60ml pegs remaining" },
+              { value: "levels", label: "Full / Half / Quarter" },
+            ]}
+          />
+          <p>
+            30ml and 60ml are pegs. All larger measures are sealed bottles. Open bottles are managed
+            in the Daily Bottle Stock Sheet.
+          </p>
+        </>
+      )}
       <Choice
         label="Tax treatment"
         value={item.taxKind ?? "GST"}
@@ -2713,8 +2786,9 @@ function ItemEditor({
           onClick={() =>
             change({
               unit: "ml",
-              variants: [30, 60, 90, 180, 375, 750].map((ml) => ({
-                label: ml + " ml",
+              bottles: item.bottles ?? newBottleStock(),
+              variants: [30, 60, ...bottleSizes].map((ml) => ({
+                label: ml <= 60 ? ml + "ml peg" : sizeName(ml) + " bottle",
                 price: 0,
                 ml,
               })),
@@ -2757,7 +2831,7 @@ function ItemEditor({
           />
           <div>
             <Field
-              label="ml used"
+              label="Measure size (ml)"
               value={v.ml}
               type="number"
               onChange={(p) =>

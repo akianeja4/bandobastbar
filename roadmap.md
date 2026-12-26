@@ -9,3 +9,9 @@
 - [ ] Owners must create and confirm their accounts; successful Admin management and counter opening need their account/password and configured staff PINs.
 - [ ] Physical printer/drawer tests require the actual restaurant hardware.
 - [ ] Confirm Maharashtra tax treatment and enter the real menu before live service.
+
+# Bottle-wise inventory
+- [x] Separate sealed sizes, open pouring bottles and authoritative deductions.
+- [x] Inventory controls and daily bottle sheet with physical checks.
+- [x] Bottle-rule tests and Admin browser verification of editing and CSV download.
+- [ ] Royal Stag size-wise stock awaits actual counts; no legacy volume converted or real stock changed during checks.

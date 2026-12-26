@@ -1,3 +1,4 @@
+import { pour, sellBottle, type BottleStock } from "./bottle-stock";
 export type Category =
   | "Whisky"
   | "Beer"
@@ -19,6 +20,7 @@ export type Item = {
   taxKind?: string;
   stock: number;
   opening: number;
+  bottles?: BottleStock | undefined;
   low: number;
   variants: { label: string; price: number; ml: number }[];
   recipe: { id: string; amount: number }[];
@@ -113,8 +115,27 @@ export function totals(lines: Line[], discount = 0) {
     total: round(subtotal * factor + extra),
   };
 }
-export function stockAfter(items: Item[], lines: Line[]) {
+export function stockAfter(items: Item[], lines: Line[], time = Date.now()) {
   return items.map((i) => {
+    if (i.unit === "ml") {
+      if (
+        !i.bottles &&
+        lines.some((l) => l.qty !== 0 && (l.itemId === i.id || l.recipe.some((r) => r.id === i.id)))
+      )
+        throw Error("Ask Admin to configure bottle counts and a pouring source first.");
+      if (!i.bottles) return i;
+      const bottles = structuredClone(i.bottles);
+      for (const l of lines) {
+        if (l.qty === 0) continue;
+        if (l.itemId === i.id) {
+          if (l.ml === 30 || l.ml === 60) pour(bottles, l.ml * l.qty, time);
+          else sellBottle(bottles, l.ml, l.qty, time);
+        }
+        for (const r of l.recipe.filter((r) => r.id === i.id))
+          pour(bottles, r.amount * l.qty, time);
+      }
+      return { ...i, bottles };
+    }
     const deduction = lines.reduce(
       (sum, l) =>
         sum +

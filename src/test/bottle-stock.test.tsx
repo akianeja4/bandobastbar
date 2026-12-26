@@ -1,0 +1,244 @@
+import { describe, it, expect } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  bottleSizes,
+  newBottleStock,
+  openBottle,
+  pour,
+  sellBottle,
+  dailyStock,
+  stockDay,
+  openSummary,
+} from "../lib/bottle-stock";
+import { applyCommand, commandSchema, emptySnapshot, type Actor } from "../lib/register-model";
+import { BottleInventory, bottleSheetRows } from "../components/pos/bottle-inventory";
+import type { Item } from "../lib/pos";
+const time = Date.parse("2026-12-26T10:00:00+05:30");
+const admin: Actor = {
+  id: "owner",
+  name: "Owner",
+  email: "test@example.test",
+  role: "admin",
+  isAdmin: true,
+};
+const item = (): Item => ({
+  id: "bar",
+  name: "Real brand",
+  category: "Bar",
+  kind: "drink",
+  price: 100,
+  unit: "ml",
+  tax: 0,
+  inclusive: false,
+  stock: 0,
+  opening: 0,
+  low: 0,
+  bottles: {
+    ...newBottleStock(),
+    sealed: { "90": 12, "180": 8, "375": 5, "750": 4, "1000": 2, "2000": 3 },
+  },
+  variants: [
+    { label: "60ml peg", ml: 60, price: 100 },
+    { label: "750ml bottle", ml: 750, price: 500 },
+  ],
+  recipe: [],
+});
+function setup() {
+  const s = emptySnapshot();
+  s.catalog.categories = ["Bar"];
+  s.catalog.items = [item()];
+  return s;
+}
+const uid = () => "id";
+describe("Bottle-wise stock rules", () => {
+  it("opens the next source immediately at exactly zero and clears the old physical check", () => {
+    const b = item().bottles!;
+    b.source = 1000;
+    openBottle(b, time);
+    b.daily!.physicalPegs = 20;
+    b.daily!.physicalSize = 1000;
+    pour(b, 1000, time);
+    expect(b.open).toEqual({ size: 1000, remaining: 1000 });
+    expect(b.sealed["1000"]).toBe(0);
+    expect(b.daily!.opened["1000"]).toBe(2);
+    expect(b.daily!.physicalPegs).toBeNull();
+  });
+  it("restores a cancelled sealed bottle to its exact size with reconciled sold counts", () => {
+    const b = item().bottles!;
+    sellBottle(b, 375, 1, time);
+    sellBottle(b, 375, -1, time);
+    expect(b.sealed["375"]).toBe(5);
+    expect(b.daily!.sold["375"]).toBe(0);
+    expect(b.sealed["750"]).toBe(4);
+  });
+  for (const size of bottleSizes)
+    it(`deducts one sealed ${size} bottle from that size only`, () => {
+      const b = item().bottles!;
+      const old = { ...b.sealed };
+      sellBottle(b, size, 1, time);
+      for (const other of bottleSizes)
+        expect(b.sealed[String(other) as keyof typeof old]).toBe(
+          old[String(other) as keyof typeof old] - (other === size ? 1 : 0),
+        );
+      expect(b.daily!.sold[String(size) as keyof typeof old]).toBe(1);
+      expect(b.open).toBeNull();
+    });
+  for (const source of [1000, 2000] as const)
+    it(`pours 30 and 60ml only from ${source}`, () => {
+      const b = item().bottles!;
+      b.source = source;
+      pour(b, 30, time);
+      pour(b, 60, time);
+      expect(b.open).toEqual({ size: source, remaining: source - 90 });
+      expect(b.daily!.opened[String(source) as "1000" | "2000"]).toBe(1);
+      expect(b.sealed["750"]).toBe(4);
+    });
+  it("opens another bottle when exhausted and carries the final partial peg", () => {
+    const b = item().bottles!;
+    b.source = 1000;
+    pour(b, 1020, time);
+    expect(b.open!.remaining).toBe(980);
+    expect(b.sealed["1000"]).toBe(0);
+    expect(b.daily!.opened["1000"]).toBe(2);
+  });
+  it("manual opening deducts a sealed bottle and rejects replacing a nonempty bottle", () => {
+    const b = item().bottles!;
+    openBottle(b, time);
+    expect(b.sealed["2000"]).toBe(2);
+    expect(() => openBottle(b, time)).toThrow("Finish");
+  });
+  it("does not fall back to 750ml when source bottles run out", () => {
+    const b = item().bottles!;
+    b.sealed["2000"] = 0;
+    expect(() => pour(b, 60, time)).toThrow("Insufficient");
+    expect(b.sealed["750"]).toBe(4);
+  });
+  it("captures opening, sold, opened and closing separately", () => {
+    const b = item().bottles!;
+    sellBottle(b, 2000, 1, time);
+    openBottle(b, time);
+    expect(b.daily!.opening["2000"]).toBe(3);
+    expect(b.daily!.sold["2000"]).toBe(1);
+    expect(b.daily!.opened["2000"]).toBe(1);
+    expect(b.sealed["2000"]).toBe(1);
+    const next = dailyStock(b, time + 86400000);
+    expect(next.opening["2000"]).toBe(1);
+    expect(next.sold["2000"]).toBe(0);
+    expect(next.openingOpen).toContain("Open 2L: 1 btl");
+  });
+  it("rejects fractional sealed counts and unsupported measures", () => {
+    const i = item();
+    i.bottles!.sealed["90"] = 0.5;
+    expect(commandSchema.safeParse({ type: "saveItem", revision: 0, item: i }).success).toBe(false);
+    expect(() => sellBottle(item().bottles!, 750, 0.5, time)).toThrow("whole bottles");
+    const invalid = item();
+    invalid.variants[0]!.ml = 120;
+    expect(() =>
+      applyCommand(setup(), { type: "saveItem", revision: 0, item: invalid }, admin, time, uid),
+    ).toThrow("six sealed");
+  });
+  it("records a physical open bottle check without changing calculated stock", () => {
+    const s = setup();
+    openBottle(s.catalog.items[0]!.bottles!, time);
+    const r = applyCommand(
+      s,
+      { type: "physicalBottle", revision: 0, id: "bar", pegs: 14 },
+      admin,
+      time,
+      uid,
+    );
+    expect(r.snapshot.catalog.items[0]!.bottles!.daily!.physicalPegs).toBe(14);
+    expect(r.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(2000);
+    expect(() =>
+      applyCommand(
+        s,
+        { type: "physicalBottle", revision: 0, id: "bar", pegs: 67 },
+        admin,
+        time,
+        uid,
+      ),
+    ).toThrow("capacity");
+    expect(() =>
+      applyCommand(
+        s,
+        { type: "physicalBottle", revision: 0, id: "bar", pegs: 14 },
+        { ...admin, isAdmin: false },
+        time,
+        uid,
+      ),
+    ).toThrow("designated Admin");
+  });
+  it("cannot reset today's opening or forge open volume through item editing", () => {
+    const s = setup();
+    openBottle(s.catalog.items[0]!.bottles!, time);
+    pour(s.catalog.items[0]!.bottles!, 60, time);
+    expect(() => applyCommand(s, { type: "openingStock", revision: 0 }, admin, time, uid)).toThrow(
+      "already recorded",
+    );
+    const edited = structuredClone(s.catalog.items[0]!);
+    edited.bottles!.open!.remaining = 2000;
+    edited.bottles!.sealed["90"] = 13;
+    const r = applyCommand(s, { type: "saveItem", revision: 0, item: edited }, admin, time, uid);
+    expect(r.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(1940);
+    expect(r.snapshot.catalog.items[0]!.bottles!.daily!.adjustments["90"]).toBe(1);
+  });
+  it("equal payments deduct a full sealed bottle once, not half a bottle twice", () => {
+    let s = applyCommand(
+      setup(),
+      { type: "add", revision: 0, table: "T1", itemId: "bar", variant: 1, note: "" },
+      admin,
+      time,
+      uid,
+    ).snapshot;
+    const c = {
+      type: "settle" as const,
+      revision: 0,
+      table: "T1",
+      mode: "Equally" as const,
+      ids: [],
+      method: "UPI" as const,
+      tender: 0,
+      cash: 0,
+      customer: "",
+    };
+    s = applyCommand(s, c, admin, time, uid).snapshot;
+    expect(s.catalog.items[0]!.bottles!.sealed["750"]).toBe(3);
+    s = applyCommand(s, { ...c, mode: "All" }, admin, time, uid).snapshot;
+    expect(s.catalog.items[0]!.bottles!.sealed["750"]).toBe(3);
+  });
+  it("stock export has six size columns and bottle movements rather than combined volume", () => {
+    const i = item();
+    pour(i.bottles!, 60, time);
+    const rows = bottleSheetRows([i], time);
+    expect(rows[0]!.slice(3, 9)).toEqual(["90ml", "180ml", "375ml", "750ml", "1L", "2L"]);
+    expect(rows.find((r) => r[2] === "Closing sealed bottles")!.slice(3, 9)).toEqual([
+      12, 8, 5, 4, 2, 2,
+    ]);
+    expect(rows.find((r) => r[2] === "Opening bottles")![1]).toBe(stockDay(time));
+    expect(openSummary(i.bottles!)).toContain("32 pegs of 60ml left");
+    i.bottles!.display = "levels";
+    expect(openSummary(i.bottles!)).toContain("Full");
+  });
+  it("inventory controls submit selected source and editable physical pegs", () => {
+    const i = item();
+    openBottle(i.bottles!, time);
+    let checked = -1;
+    render(
+      <BottleInventory
+        items={[i]}
+        isAdmin
+        busy={false}
+        onOpen={() => {}}
+        onCheck={(_, pegs) => {
+          checked = pegs;
+        }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Real brand physical check — pegs of 30ml"), {
+      target: { value: "14" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save physical check · Real brand" }));
+    expect(checked).toBe(14);
+    expect(screen.getByRole("button", { name: "Open New Bottle · Real brand" })).toBeDisabled();
+  });
+});
