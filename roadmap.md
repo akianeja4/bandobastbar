@@ -15,3 +15,10 @@
 - [x] Inventory controls and daily bottle sheet with physical checks.
 - [x] Bottle-rule tests and Admin browser verification of editing and CSV download.
 - [ ] Royal Stag size-wise stock awaits actual counts; no legacy volume converted or real stock changed during checks.
+
+# Offline access and sample EOD
+- [ ] Isolated sample report with screen preview, 80mm/A4 print and CSV.
+- [ ] Prepared-device password/PIN verification, 24-hour expiry, working inventory and orders in IndexedDB.
+- [ ] Append-only signed local event queue, idempotent Cloud replay and Admin conflict review/export.
+- [ ] Guarded published offline app shell and reconnect status.
+- [ ] Tests and browser checks; published reopening and hardware remain device checks.

@@ -72,7 +72,32 @@ import {
   type Sale,
 } from "@/lib/pos";
 import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
-import { removeLegacyOffline } from "@/lib/offline";
+import { setupOfflineShell } from "@/lib/offline";
+import { SampleEOD } from "./sample-eod";
+import { OfflinePanel } from "./offline-panel";
+import {
+  prepareDevice,
+  syncDeviceEvent,
+  readSyncConflicts,
+  reviewSyncConflicts,
+  offlineHealth,
+} from "@/lib/offline.functions";
+import {
+  publicKey,
+  prepareCache,
+  currentPrepared,
+  offlineCommand,
+  offlineLogin,
+  lockOffline,
+  get,
+  put,
+  entries,
+  pendingEvents,
+  appendNote,
+  type Working,
+} from "@/lib/offline-store";
+import { validLease, type SyncReceipt } from "@/lib/offline-model";
+import type { Actor } from "@/lib/register-model";
 import {
   bottleSizes,
   newBottleStock,
@@ -209,6 +234,14 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState<Command | null>(null);
   const [online, setOnline] = useState(true);
+  const [localActor, setLocalActor] = useState<Actor | null>(null);
+  const [working, setWorking] = useState<Working | null>(null);
+  const [deviceReady, setDeviceReady] = useState(false);
+  const [queueCount, setQueueCount] = useState(0);
+  const [conflictCount, setConflictCount] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [offlinePanel, setOfflinePanel] = useState(false);
+  const [samplePreview, setSamplePreview] = useState(false);
   const [connected, setConnected] = useState("");
   const [now, setNow] = useState(0);
   const [email, setEmail] = useState("");
@@ -236,6 +269,11 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const [adminOffset, setAdminOffset] = useState(0);
   const [exportBusy, setExportBusy] = useState(false);
   const [tableSeats, setTableSeats] = useState("4");
+  const prepare = useServerFn(prepareDevice);
+  const syncEvent = useServerFn(syncDeviceEvent);
+  const health = useServerFn(offlineHealth);
+  const conflictRead = useServerFn(readSyncConflicts);
+  const conflictReview = useServerFn(reviewSyncConflicts);
   const read = useServerFn(readRegister);
   const cmd = useServerFn(registerCommand);
   const adminRead = useServerFn(readAdmin);
@@ -245,10 +283,16 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const query = useQuery({
     queryKey: ["register"],
     queryFn: () => read(),
-    enabled: hydrated && signed,
+    enabled: hydrated && deviceReady && signed && online && queueCount === 0 && conflictCount === 0,
     retry: false,
   });
-  const data = query.data;
+  const useLocal = !!localActor && (!online || queueCount > 0 || conflictCount > 0);
+  const data =
+    useLocal && working
+      ? { actor: localActor, snapshot: working.snapshot, report: working.report }
+      : !online
+        ? undefined
+        : query.data;
   const actor = data?.actor;
   const can = !!actor && actor.role !== "pending";
   const isAdmin = actor?.isAdmin === true;
@@ -268,29 +312,40 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const sales = useQuery({
     queryKey: ["sales", offset, view],
     queryFn: () => salesRead({ data: { offset, credit: view === "reports", today: false } }),
-    enabled: signed && can && (view === "bills" || view === "reports"),
+    enabled: signed && online && can && (view === "bills" || view === "reports"),
     retry: false,
   });
+  const visibleSales = online
+    ? sales.data
+    : working?.sales
+        .filter((s) => view !== "reports" || s.payments.some((p) => p.method === "Credit"))
+        .slice(offset, offset + 100);
   const admins = useQuery({
     queryKey: ["admin", adminOffset],
     queryFn: () => adminRead({ data: { offset: adminOffset } }),
-    enabled: signed && isAdmin && view === "admin",
+    enabled: signed && online && isAdmin && view === "admin",
     retry: false,
   });
   useEffect(() => {
     if (!hydrated) return;
-    void removeLegacyOffline();
-    const net = () => setOnline(navigator.onLine);
+    void setupOfflineShell().catch(() =>
+      setNotice("Offline screen caching is unavailable. Keep this page open during outages."),
+    );
+    const net = () => {
+      setOnline(navigator.onLine);
+      if (navigator.onLine)
+        void supabase.auth.getSession().then(({ data }) => setSigned(!!data.session));
+    };
     net();
     setNow(Date.now());
     window.addEventListener("online", net);
     window.addEventListener("offline", net);
     const timer = setInterval(() => setNow(Date.now()), 30000);
-    void supabase.auth.getUser().then(({ data }) => setSigned(!!data.user));
+    if (navigator.onLine) void supabase.auth.getUser().then(({ data }) => setSigned(!!data.user));
     const onAuth = () =>
-      void supabase.auth.getUser().then(({ data }) => {
-        setSigned(!!data.user);
-        if (!data.user) {
+      void supabase.auth.getSession().then(({ data }) => {
+        setSigned(!!data.session);
+        if (!data.session) {
           setModal("");
           setNotice("");
           setPin("");
@@ -305,6 +360,108 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
       window.removeEventListener("pos-auth-changed", onAuth);
     };
   }, [hydrated]);
+  useEffect(() => {
+    if (!hydrated) return;
+    const load = async () => {
+      const [w, logs, p] = await Promise.all([
+        get<Working>("meta", "working"),
+        entries(),
+        currentPrepared(),
+      ]);
+      setWorking(w ?? null);
+      setDeviceReady(true);
+      setQueueCount(logs.filter((e) => e.sync_status === "queued").length);
+      setConflictCount(logs.filter((e) => ["conflict", "rejected"].includes(e.sync_status)).length);
+      if (p && !validLease(p.lease, Date.now())) setLocalActor(null);
+    };
+    void load().catch(() => setDeviceReady(true));
+    window.addEventListener("pos-offline-changed", load);
+    const timer = setInterval(() => void load().catch(() => {}), 30000);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("pos-offline-changed", load);
+    };
+  }, [hydrated]);
+  useEffect(() => {
+    if (!query.data?.snapshot || !online || queueCount || conflictCount) return;
+    void (async () => {
+      const previous = await get<Working>("meta", "working");
+      const w: Working = {
+        ...(previous?.completeDay ? { completeDay: previous.completeDay } : {}),
+        snapshot: query.data!.snapshot!,
+        report: query.data!.report,
+        sales: (await get<Sale[]>("meta", "todaySales")) ?? [],
+      };
+      await put("meta", "working", w);
+      setWorking(w);
+    })();
+  }, [query.data, online, queueCount, conflictCount]);
+  useEffect(() => {
+    if (!hydrated || !signed) return;
+    let cancelled = false;
+    const ping = async () => {
+      try {
+        await health();
+        if (!cancelled) setOnline(true);
+      } catch {
+        if (!cancelled) setOnline(false);
+      }
+    };
+    const timer = setInterval(() => {
+      if (navigator.onLine) void ping();
+    }, 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [hydrated, signed, health]);
+  useEffect(() => {
+    if (!online || !signed || !queueCount || conflictCount || syncing) return;
+    let stopped = false;
+    setSyncing(true);
+    void (async () => {
+      let count = 0;
+      try {
+        for (const e of await pendingEvents()) {
+          if (stopped) break;
+          const receipt = await syncEvent({ data: e });
+          await put("receipts", e.event_id, receipt);
+          if (receipt.status !== "synced") {
+            setNotice(receipt.reason);
+            break;
+          }
+          count++;
+        }
+        if (count) setNotice("Back online — " + count + " offline actions synced");
+        if (
+          !(await pendingEvents()).length &&
+          !(await entries()).some((e) => ["conflict", "rejected"].includes(e.sync_status))
+        ) {
+          const fresh = await read();
+          qc.setQueryData(["register"], fresh);
+          const w = await get<Working>("meta", "working");
+          if (fresh.snapshot && w)
+            await put("meta", "working", { ...w, snapshot: fresh.snapshot, report: fresh.report });
+          setLocalActor(null);
+        }
+        window.dispatchEvent(new Event("pos-offline-changed"));
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : "Sync paused; actions remain on this device.");
+        setOnline(false);
+      } finally {
+        setSyncing(false);
+      }
+    })();
+    return () => {
+      stopped = true;
+    };
+  }, [online, signed, queueCount, conflictCount]);
+  const remoteConflicts = useQuery({
+    queryKey: ["sync-conflicts"],
+    queryFn: () => conflictRead({ data: { offset: 0 } }),
+    enabled: online && signed && isAdmin && view === "admin",
+    retry: false,
+  });
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["register"] });
     void qc.invalidateQueries({ queryKey: ["sales"] });
@@ -354,8 +511,56 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     }
   }
   const mutation = useMutation({
-    mutationFn: (c: Command) => cmd({ data: c }),
-    onSuccess: (r) => {
+    networkMode: "always",
+    mutationFn: async (c: Command) => {
+      if (!online || queueCount) return offlineCommand(c);
+      if ((await pendingEvents()).length)
+        throw Error("Sync pending device actions before changing the online till.");
+      const r = await cmd({ data: c });
+      if (actor)
+        await appendNote(actor, r.action, c).catch(() =>
+          setNotice("Cloud saved; local backup unavailable."),
+        );
+      return r;
+    },
+    onSuccess: async (r, c) => {
+      if (online && c.password) {
+        try {
+          const lease = await prepare({
+            data: {
+              password: c.password,
+              ...(c.type === "counter" && c.pin ? { pin: c.pin } : {}),
+              publicKey: (await publicKey()) as Record<string, unknown>,
+            },
+          });
+          await prepareCache(
+            lease,
+            c.password,
+            c.type === "counter" ? c.pin || undefined : undefined,
+          );
+        } catch {
+          setNotice("Action saved; prepare offline access separately.");
+        }
+      }
+      if (!online || queueCount) {
+        const p = await currentPrepared();
+        setLocalActor(p?.lease.actor ?? null);
+        window.dispatchEvent(new Event("pos-offline-changed"));
+      } else if (data) {
+        qc.setQueryData(["register"], { ...data, snapshot: r.snapshot });
+        const w = await get<Working>("meta", "working");
+        if (w) {
+          const next = {
+            ...w,
+            snapshot: r.snapshot,
+            sales: r.sale ? [r.sale, ...w.sales] : w.sales,
+          };
+          await put("meta", "working", next);
+          await put("meta", "todaySales", next.sales);
+          setWorking(next);
+        }
+      }
+
       if (r.counterAction === "Opened Counter") {
         setSelected("COUNTER");
         onView("menu");
@@ -393,7 +598,11 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     },
   });
   const staffMutation = useMutation({
-    mutationFn: (d: Parameters<typeof staffWrite>[0]) => staffWrite(d),
+    networkMode: "always",
+    mutationFn: (d: Parameters<typeof staffWrite>[0]) => {
+      if (!online) throw Error("Staff access changes require online verification.");
+      return staffWrite(d);
+    },
     onSuccess: () => {
       setModal("");
       setPassword("");
@@ -408,22 +617,36 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     },
   });
   const dueMutation = useMutation({
-    mutationFn: (id: string) => dueWrite({ data: { id } }),
+    networkMode: "always",
+    mutationFn: (id: string) => {
+      if (!online) throw Error("Historical Khata collection needs online access.");
+      return dueWrite({ data: { id } });
+    },
     onSuccess: () => {
       setNotice("Khata payment recorded as received via UPI.");
       invalidate();
     },
     onError: (e) => setNotice(e instanceof Error ? e.message : "Collection failed"),
   });
-  const busy = mutation.isPending || staffMutation.isPending || dueMutation.isPending;
+  const busy = mutation.isPending || staffMutation.isPending || dueMutation.isPending || syncing;
   function send(c: Command) {
+    if (!deviceReady) {
+      setNotice("Preparing device storage…");
+      return;
+    }
     if (!can) {
       setNotice("Sign in with a confirmed account; Admin must assign your staff role.");
       setModal("auth");
       return;
     }
-    if (!online) {
-      setNotice("A connection is required. No order or payment was changed.");
+    if (conflictCount) {
+      setNotice("Resolve sync conflicts before changing this device's till.");
+      setOfflinePanel(true);
+      return;
+    }
+    if (!online && !localActor) {
+      setNotice("Sign in offline with an account prepared on this device.");
+      setModal("auth");
       return;
     }
     if (c.type === "counter" || needsApproval(c, snapshot)) {
@@ -484,7 +707,8 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     try {
       let all: Sale[] = [];
       let off = 0;
-      for (;;) {
+      if (!online) all = working?.sales ?? [];
+      for (; online;) {
         const page = await salesRead({ data: { offset: off, credit: false, today: true } });
         if (!page.length) break;
         all = all.concat(page);
@@ -507,7 +731,11 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
           ]),
           "bandobast-sales.csv",
         );
-      setNotice("Today’s invoices exported from Cloud.");
+      setNotice(
+        online
+          ? "Today’s invoices exported from Cloud."
+          : "Device-cached invoices exported; sync before final accounting.",
+      );
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Export failed. No file was offered.");
     } finally {
@@ -616,6 +844,54 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   );
   return (
     <div className="pos-shell">
+      {samplePreview && <SampleEOD onClose={() => setSamplePreview(false)} />}
+      {offlinePanel && (
+        <OfflinePanel
+          onClose={() => setOfflinePanel(false)}
+          admin={isAdmin}
+          online={online}
+          onPrepare={async (input) => {
+            if (queueCount || conflictCount)
+              throw Error("Sync or review pending actions before preparing this account again.");
+            const lease = await prepare({ data: input });
+            let invoices: Sale[] = [];
+            let offset = 0;
+            for (;;) {
+              const page = await salesRead({ data: { offset, credit: false, today: true } });
+              if (!page.length) break;
+              invoices.push(...page);
+              offset += page.length;
+            }
+            const fresh = await read();
+            if (fresh.snapshot) {
+              await put("meta", "working", {
+                snapshot: fresh.snapshot,
+                report: fresh.report,
+                sales: invoices,
+                completeDay: indiaDay(Date.now()),
+              });
+              await put("meta", "todaySales", invoices);
+              qc.setQueryData(["register"], fresh);
+            }
+            return lease;
+          }}
+          onReview={async (ids, password) => {
+            await conflictReview({ data: { ids, password } });
+          }}
+          onReload={async () => {
+            const fresh = await read();
+            qc.setQueryData(["register"], fresh);
+            if (fresh.snapshot)
+              await put("meta", "working", {
+                snapshot: fresh.snapshot,
+                report: fresh.report,
+                sales: [],
+              });
+            setLocalActor(null);
+            window.dispatchEvent(new Event("pos-offline-changed"));
+          }}
+        />
+      )}
       <aside className="rail">
         <button className="brand-mark" onClick={() => go("floor")} aria-label="Bandobast home">
           B<span>•</span>
@@ -661,7 +937,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
           <div className="top-right">
             <span className={"connection " + (!online ? "offline" : "")}>
               {online ? <Wifi size={14} /> : <WifiOff size={14} />}{" "}
-              {online ? "Online" : "Offline · read only"}
+              {online ? "Online" : "Offline · device mode"}
             </span>
             <div className="header-divider" />
             <span className="date">
@@ -682,6 +958,27 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                   : "—"}
               </small>
             </span>
+            <button
+              className={
+                "sync-status " +
+                (syncing
+                  ? "syncing"
+                  : !online || queueCount || conflictCount
+                    ? "offline"
+                    : "synced")
+              }
+              onClick={() => setOfflinePanel(true)}
+            >
+              {syncing
+                ? "Syncing…"
+                : conflictCount
+                  ? "Sync Conflicts · " + conflictCount
+                  : !online
+                    ? "Offline — " + queueCount + " actions queued"
+                    : queueCount
+                      ? queueCount + " actions queued"
+                      : "Synced"}
+            </button>
             <button className="staff-switch" onClick={() => setModal("auth")}>
               <span className="avatar">{actor?.name.slice(0, 1) ?? "S"}</span>
               <span>
@@ -740,7 +1037,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 )}
               </div>
             </div>
-            {!signed && hydrated && (
+            {!signed && !localActor && hydrated && (
               <div className="warning">
                 Sign in to load the protected Cloud till. The floor below is empty, not sample
                 service data.{" "}
@@ -749,8 +1046,10 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 </button>
               </div>
             )}
-            {signed && query.isPending && <div className="warning">Loading the Cloud till…</div>}
-            {query.error && (
+            {signed && online && !useLocal && query.isPending && (
+              <div className="warning">Loading the Cloud till…</div>
+            )}
+            {online && query.error && (
               <div className="warning">
                 {query.error instanceof Error ? query.error.message : "Could not load register."}
                 <Btn onClick={() => void query.refetch()}>Retry Cloud load</Btn>
@@ -924,8 +1223,8 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 <div className="floor-note">
                   <ShieldCheck size={16} />
                   <span>
-                    Authoritative orders, stock and logs live in Cloud. A connection is required to
-                    save changes.
+                    Authoritative orders, stock and logs live in Cloud. Prepared devices can work
+                    offline and save changes.
                   </span>
                 </div>
               </>
@@ -1134,9 +1433,11 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                   )}
                 </div>
                 <div className="data-card">
-                  <h2>Completed Cloud invoices</h2>
+                  <h2>
+                    {online ? "Completed Cloud invoices" : "Device-cached invoices · pending sync"}
+                  </h2>
                   {sales.error && <p className="warning">Could not load invoices.</p>}
-                  {sales.data?.map((s) => (
+                  {visibleSales?.map((s) => (
                     <div className="data-row" key={s.id}>
                       <div>
                         <b>
@@ -1164,7 +1465,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       </Btn>
                     </div>
                   ))}
-                  {!sales.data?.length && <p className="empty-text">No completed invoices yet.</p>}
+                  {!visibleSales?.length && (
+                    <p className="empty-text">No completed invoices yet.</p>
+                  )}
                   <div className="heading-actions">
                     <Btn
                       disabled={offset === 0}
@@ -1173,8 +1476,8 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       Previous
                     </Btn>
                     <Btn
-                      disabled={!sales.data?.length}
-                      onClick={() => setOffset(offset + (sales.data?.length ?? 0))}
+                      disabled={!visibleSales?.length}
+                      onClick={() => setOffset(offset + (visibleSales?.length ?? 0))}
                     >
                       Next
                     </Btn>
@@ -1184,6 +1487,21 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
             )}
             {view === "reports" && (
               <>
+                {isAdmin && (
+                  <div className="data-card">
+                    <h2>Sample EOD report</h2>
+                    <p>Illustration only — no changes to live sales or inventory.</p>
+                    <Btn onClick={() => setSamplePreview(true)}>
+                      Preview Sample EOD Report (Demo)
+                    </Btn>
+                  </div>
+                )}
+                {!online && (
+                  <p className="fineprint">
+                    Cloud report totals may be stale while offline. Pending sales remain in the
+                    device log until synced.
+                  </p>
+                )}
                 <div className="report-stats">
                   <div className="metric">
                     <small>TOTAL SALES · TODAY</small>
@@ -1238,7 +1556,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 </div>
                 <div className="data-card">
                   <h2>Credit / Khata</h2>
-                  {sales.data?.map((s) => (
+                  {visibleSales?.map((s) => (
                     <div className="data-row" key={s.id}>
                       <div>
                         <b>{s.customer}</b>
@@ -1252,7 +1570,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                         )}
                       </strong>
                       <Btn
-                        disabled={busy}
+                        disabled={busy || !online}
                         onClick={() => {
                           if (window.confirm("Has this customer paid via UPI outside this app?"))
                             dueMutation.mutate(s.id);
@@ -1262,12 +1580,12 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       </Btn>
                     </div>
                   ))}
-                  {!sales.data?.length && (
+                  {!visibleSales?.length && (
                     <p className="empty-text">No outstanding credit found.</p>
                   )}
                   <Btn
-                    disabled={!sales.data?.length}
-                    onClick={() => setOffset(offset + (sales.data?.length ?? 0))}
+                    disabled={!visibleSales?.length}
+                    onClick={() => setOffset(offset + (visibleSales?.length ?? 0))}
                   >
                     Next credit page
                   </Btn>
@@ -1493,6 +1811,27 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
             {view === "admin" &&
               (isAdmin ? (
                 <>
+                  <div className="data-card">
+                    <h2>Sync Conflicts</h2>
+                    <Btn onClick={() => setOfflinePanel(true)}>
+                      Review this device & export logs
+                    </Btn>
+                    {remoteConflicts.data?.map((e) => (
+                      <div className="data-row" key={e.event_id}>
+                        <div>
+                          <b>{e.status}</b>
+                          <small>{e.reason}</small>
+                          <small>
+                            {e.device_timestamp} · {e.event_id}
+                          </small>
+                        </div>
+                      </div>
+                    ))}
+                    <p className="fineprint">
+                      Other-device conflicts must be reconciled on their originating device. Showing
+                      the oldest 100 unresolved events.
+                    </p>
+                  </div>
                   <div className="data-card">
                     <h2>User & Role Management</h2>
                     <p className="fineprint">
@@ -1811,7 +2150,15 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
         <footer className="statusbar">
           <span>
             <span className="live-dot" /> Till 01 ·{" "}
-            {busy ? "Saving to Cloud…" : can ? "Cloud records loaded" : "Sign in required"}
+            {busy
+              ? online
+                ? "Saving to Cloud…"
+                : "Saving on device…"
+              : can
+                ? online
+                  ? "Cloud records loaded"
+                  : "Offline device records"
+                : "Sign in required"}
           </span>
           <span>Touch-friendly. Rush-ready.</span>
           <button
@@ -1894,7 +2241,14 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                   setAuthBusy(true);
                   setNotice("");
                   try {
-                    if (signup) {
+                    if (!online) {
+                      if (signup) throw Error("New accounts must be created online.");
+                      const a = await offlineLogin(email, authPassword);
+                      setLocalActor(a);
+                      setModal("");
+                      setNotice("Offline staff access verified; actions will be queued.");
+                      window.dispatchEvent(new Event("pos-offline-changed"));
+                    } else if (signup) {
                       if (authPassword.length < 12)
                         throw Error(
                           "Use an account password of at least 12 characters for counter and approval access.",
@@ -1918,6 +2272,18 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       });
                       if (error) throw error;
                       setSigned(true);
+                      try {
+                        const lease = await prepare({
+                          data: {
+                            password: authPassword,
+                            publicKey: (await publicKey()) as Record<string, unknown>,
+                          },
+                        });
+                        await prepareCache(lease, authPassword);
+                      } catch {
+                        setNotice("Signed in online; prepare offline access separately.");
+                      }
+                      setLocalActor(null);
                       setModal("");
                       invalidate();
                     }
@@ -1944,12 +2310,14 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               <button className="text-btn" onClick={() => setSignup(!signup)}>
                 {signup ? "Already registered? Sign in" : "New staff? Create an account"}
               </button>
-              {signed && (
+              {(signed || localActor) && (
                 <Btn
                   onClick={async () => {
                     await qc.cancelQueries();
                     qc.clear();
-                    await supabase.auth.signOut();
+                    await lockOffline();
+                    setLocalActor(null);
+                    await supabase.auth.signOut({ scope: "local" });
                     setSigned(false);
                     setModal("");
                   }}

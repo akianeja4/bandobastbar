@@ -1,0 +1,22 @@
+CREATE TABLE public.pos_device_leases (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, actor jsonb NOT NULL, public_key jsonb NOT NULL, pin_verified boolean NOT NULL DEFAULT false, issued_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL DEFAULT now()+interval '24 hours', revoked boolean NOT NULL DEFAULT false);
+GRANT ALL ON public.pos_device_leases TO service_role;
+ALTER TABLE public.pos_device_leases ENABLE ROW LEVEL SECURITY;
+CREATE INDEX pos_device_leases_user ON public.pos_device_leases(user_id);
+CREATE TABLE public.pos_sync_events(event_id uuid PRIMARY KEY, user_id uuid NOT NULL, lease_id uuid, device_timestamp timestamptz NOT NULL, received_at timestamptz NOT NULL DEFAULT now(), status text NOT NULL CHECK(status IN ('synced','conflict','rejected','dismissed')), event jsonb NOT NULL, reason text, revision integer);
+GRANT SELECT ON public.pos_sync_events TO authenticated;
+GRANT ALL ON public.pos_sync_events TO service_role;
+ALTER TABLE public.pos_sync_events ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Designated Admin reads device events" ON public.pos_sync_events FOR SELECT TO authenticated USING(public.pos_is_admin());
+CREATE INDEX pos_sync_events_status_time ON public.pos_sync_events(status,received_at,event_id);
+CREATE INDEX pos_sync_events_user ON public.pos_sync_events(user_id);
+CREATE OR REPLACE FUNCTION public.pos_commit_device_event(_event jsonb,_catalog jsonb,_register jsonb,_sale jsonb,_name text,_email text,_role text,_action text,_counter_action text) RETURNS integer LANGUAGE plpgsql SET search_path=public AS $$ DECLARE r integer; old_status text; BEGIN
+PERFORM 1 FROM public.pos_state WHERE id=1 FOR UPDATE;
+SELECT status,revision INTO old_status,r FROM public.pos_sync_events WHERE event_id=(_event->>'event_id')::uuid;
+IF old_status='synced' THEN RETURN r; END IF;
+IF old_status IS NOT NULL THEN RAISE EXCEPTION 'Event needs Admin review'; END IF;
+r:=public.pos_commit((_event->'payload'->'command'->>'revision')::integer,_catalog,_register,_sale,(_event->>'user_id')::uuid,_name,_email,_role,_action,_counter_action);
+IF _sale IS NOT NULL THEN UPDATE public.pos_sales SET created_at=(_event->>'device_timestamp')::timestamptz WHERE id=_sale->>'id'; END IF;
+INSERT INTO public.pos_sync_events(event_id,user_id,lease_id,device_timestamp,status,event,revision) VALUES((_event->>'event_id')::uuid,(_event->>'user_id')::uuid,(_event->>'lease_id')::uuid,(_event->>'device_timestamp')::timestamptz,'synced',_event,r);
+RETURN r; END $$;
+REVOKE ALL ON FUNCTION public.pos_commit_device_event(jsonb,jsonb,jsonb,jsonb,text,text,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_commit_device_event(jsonb,jsonb,jsonb,jsonb,text,text,text,text,text) TO service_role;

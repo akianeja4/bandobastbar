@@ -178,6 +178,40 @@ export type Database = {
           },
         ]
       }
+      pos_device_leases: {
+        Row: {
+          actor: NonNullable<Json>
+          expires_at: string
+          id: string
+          issued_at: string
+          pin_verified: boolean
+          public_key: NonNullable<Json>
+          revoked: boolean
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          actor: NonNullable<Json>
+          expires_at?: string
+          id?: string
+          issued_at?: string
+          pin_verified?: boolean
+          public_key: NonNullable<Json>
+          revoked?: boolean
+          user_id: string
+        }
+        Update: {
+          actor?: NonNullable<Json>
+          expires_at?: string
+          id?: string
+          issued_at?: string
+          pin_verified?: boolean
+          public_key?: NonNullable<Json>
+          revoked?: boolean
+          user_id?: string
+        }
+        Relationships: []
+      }
       pos_sales: {
         Row: {
           created_at: string
@@ -260,6 +294,43 @@ export type Database = {
           id?: number
           register?: NonNullable<Json>
           revision?: number
+        }
+        Relationships: []
+      }
+      pos_sync_events: {
+        Row: {
+          device_timestamp: string
+          event: NonNullable<Json>
+          event_id: string
+          lease_id: string | null
+          reason: string | null
+          received_at: string
+          revision: number | null
+          status: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          device_timestamp: string
+          event: NonNullable<Json>
+          event_id: string
+          lease_id?: string | null
+          reason?: string | null
+          received_at?: string
+          revision?: number | null
+          status: string
+          user_id: string
+        }
+        Update: {
+          device_timestamp?: string
+          event?: NonNullable<Json>
+          event_id?: string
+          lease_id?: string | null
+          reason?: string | null
+          received_at?: string
+          revision?: number | null
+          status?: string
+          user_id?: string
         }
         Relationships: []
       }
@@ -347,8 +418,26 @@ export type Database = {
         }
         Returns: number
       }
+      pos_commit_device_event: {
+        Args: {
+          _action: string
+          _catalog: Json
+          _counter_action: string
+          _email: string
+          _event: Json
+          _name: string
+          _register: Json
+          _role: string
+          _sale: Json
+        }
+        Returns: number
+      }
       pos_daily_report: { Args: { _from: string; _to: string }; Returns: Json }
       pos_is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      pos_record_device_login: {
+        Args: { _event: Json; _name: string; _role: string }
+        Returns: number
+      }
       pos_staff_directory: {
         Args: { _offset?: number }
         Returns: {

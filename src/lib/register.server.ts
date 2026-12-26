@@ -56,7 +56,7 @@ async function snapshot() {
   if (error || !data) throw Error("Could not load the Cloud till.");
   return data as unknown as Snapshot;
 }
-async function verifyPassword(a: Actor, password?: string) {
+export async function verifyPassword(a: Actor, password?: string) {
   if (!password || password.length < 12)
     throw Error("Enter your account password (at least 12 characters) for privileged approval.");
   const client = createClient<Database>(
@@ -78,7 +78,7 @@ async function verifyPassword(a: Actor, password?: string) {
   const { data, error } = await client.auth.signInWithPassword({ email: a.email, password });
   if (error || data.user?.id !== a.id) throw Error("Account verification failed.");
 }
-async function verifyPin(a: Actor, pin: string) {
+export async function verifyPin(a: Actor, pin: string) {
   if (!/^\d{4}$/.test(pin)) throw Error("Enter your four-digit Counter PIN.");
   const db = await adminClient();
   for (const [key, limit, minutes] of [
@@ -263,6 +263,7 @@ export async function changeStaff(
     _pin_hash: pinHash as unknown as string,
   });
   if (changeError) throw Error("Staff access update failed. No changes were saved.");
+  await db.from("pos_device_leases").update({ revoked: true }).eq("user_id", data.userId);
   return { ok: true };
 }
 export async function adminData(client: Client, id: string, offset: number) {
