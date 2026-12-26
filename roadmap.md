@@ -1,0 +1,11 @@
+# POS delivery
+- [x] Touchscreen floor, ordering, bar variants and persistent local state.
+- [x] Payment, tickets, stock deduction, transfer, merge and splitting.
+- [x] Menu management, reports, cash close and configurable taxes/rates.
+- [x] Hardware controls and preview-guarded published offline app-shell configuration.
+- [x] Billing rule tests and browser workflows: cash/change, ml stock, split, transfer, CSV/Excel, backup, offline orders and phone layout.
+- [x] Individual Cloud staff profiles, protected staff roles and online manager approvals.
+- [x] Reserved Manager access for the owner's confirmed email.
+- [ ] Owner must create and confirm their account to activate Manager access; successful owner sign-in and restricted actions await that account.
+- [ ] Replace sample menu/rates and confirm Maharashtra liquor tax treatment with accountant before real service.
+- [ ] Test connected physical drawer/printers and published offline reopening on the restaurant's till.

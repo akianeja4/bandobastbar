@@ -1,23 +1,31 @@
 import { createFileRoute } from "@tanstack/react-router";
-
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
+import { POSConsole, views } from "@/components/pos/console";
 export const Route = createFileRoute("/")({
+  validateSearch: (search: Record<string, unknown>): { view?: string } => ({
+    ...(typeof search["view"] === "string" ? { view: search["view"] } : {}),
+  }),
+  head: () => ({
+    meta: [
+      { title: "Bandobast POS · Floor & service" },
+      {
+        name: "description",
+        content:
+          "Touchscreen-first restaurant and bar POS with offline orders, table service and fast billing.",
+      },
+      { property: "og:title", content: "Bandobast POS" },
+      {
+        property: "og:description",
+        content: "A smooth flow of service. Tables, bar orders and billing in one till.",
+      },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
   component: Index,
 });
-
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
 function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const view = views.includes(search.view ?? "") ? search.view! : "floor";
+  return <POSConsole view={view} onView={(v) => void navigate({ to: ".", search: { view: v } })} />;
 }
