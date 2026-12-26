@@ -359,8 +359,8 @@ describe("Billing and stock", () => {
     s.happyStart = "22:00";
     s.happyEnd = "02:00";
     s.happyDiscount = 20;
-    expect(rate(100, "Tables", s, new Date(2026, 0, 1, 1, 0))).toBe(80);
-    expect(rate(100, "Tables", s, new Date(2026, 0, 1, 3, 0))).toBe(100);
+    expect(rate(100, "Tables", s, new Date("2026-01-01T01:00:00+05:30"))).toBe(80);
+    expect(rate(100, "Tables", s, new Date("2026-01-01T03:00:00+05:30"))).toBe(100);
   });
   it("blind close uses server expected cash and resets float", () => {
     const s = setup();
@@ -368,5 +368,32 @@ describe("Billing and stock", () => {
     const r = applyCommand(s, { type: "close", revision: 0, actual: 175 }, admin, time, uid, 200);
     expect(r.snapshot.register.closes[0]).toMatchObject({ expected: 200, actual: 175 });
     expect(r.snapshot.catalog.settings.float).toBe(0);
+  });
+});
+describe("Admin catalog integrity", () => {
+  it("renames a category and its items together", () => {
+    const s = setup();
+    const r = applyCommand(
+      s,
+      { type: "category", revision: 0, name: "Kitchen", previous: "Food", remove: false },
+      admin,
+      time,
+      uid,
+    );
+    expect(r.snapshot.catalog.categories).toContain("Kitchen");
+    expect(r.snapshot.catalog.items.find((i) => i.id === "food")!.category).toBe("Kitchen");
+  });
+  it("rejects liquor measures with no millilitre deduction", () => {
+    const invalid = { ...liquor, variants: [{ label: "60 ml", price: 200, ml: 0 }] };
+    expect(() =>
+      applyCommand(setup(), { type: "saveItem", revision: 0, item: invalid }, admin, time, uid),
+    ).toThrow("ml deduction");
+  });
+  it("keeps a closed day from accepting further payments", () => {
+    const s = add();
+    s.register.closes = [{ time, expected: 0, actual: 0 }];
+    expect(() => applyCommand(s, settleCommand(), cashier, time, uid)).toThrow(
+      "Today has been closed",
+    );
   });
 });

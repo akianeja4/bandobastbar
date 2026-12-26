@@ -72,6 +72,7 @@ import {
   type Sale,
 } from "@/lib/pos";
 import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
+import { removeLegacyOffline } from "@/lib/offline";
 export const views = [
   "floor",
   "menu",
@@ -264,6 +265,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   });
   useEffect(() => {
     if (!hydrated) return;
+    void removeLegacyOffline();
     const net = () => setOnline(navigator.onLine);
     net();
     setNow(Date.now());
@@ -340,6 +342,10 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const mutation = useMutation({
     mutationFn: (c: Command) => cmd({ data: c }),
     onSuccess: (r) => {
+      if (r.counterAction === "Opened Counter") {
+        setSelected("COUNTER");
+        onView("menu");
+      }
       setModal("");
       setPending(null);
       setPin("");
@@ -349,9 +355,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
       for (const t of r.tickets)
         ticket(
           t.kind,
-          t.table.startsWith("T") ? tableName(t.table) : t.table,
+          /^T\d+$/.test(t.table) ? tableName(t.table) : t.table,
           t.lines,
-          table?.discount ?? 0,
+          t.discount ?? table?.discount ?? 0,
         );
       if (r.pulse) {
         if (connected)
@@ -1854,7 +1860,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
           </DialogTitle>
           <DialogDescription>
             {modal === "pin"
-              ? "A PIN verifies only the signed-in staff member. The action is logged with exact server time."
+              ? "Counter PIN plus account password verifies the signed-in staff member. The action is logged with exact server time."
               : modal === "approval"
                 ? "Admin and Manager privileges require personal account password verification, not a four-digit PIN."
                 : "Bandobast · Protected Cloud register"}
@@ -1877,6 +1883,10 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                   setNotice("");
                   try {
                     if (signup) {
+                      if (authPassword.length < 12)
+                        throw Error(
+                          "Use an account password of at least 12 characters for counter and approval access.",
+                        );
                       const { error } = await supabase.auth.signUp({
                         email,
                         password: authPassword,
@@ -1958,6 +1968,12 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     onChange={(v) => setPin(v.replace(/\D/g, "").slice(0, 4))}
                     type="password"
                   />
+                  <Field
+                    label="Your account password (12+ characters)"
+                    value={password}
+                    onChange={setPassword}
+                    type="password"
+                  />
                   <div className="keypad">
                     {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "⌫"].map((k) => (
                       <button
@@ -1987,13 +2003,18 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               )}
               <Btn
                 primary
-                disabled={busy || (modal === "pin" ? pin.length !== 4 : password.length < 12)}
+                disabled={
+                  busy ||
+                  (modal === "pin"
+                    ? pin.length !== 4 || password.length < 12
+                    : password.length < 12)
+                }
                 onClick={() => {
                   if (pending)
                     mutation.mutate({
                       ...pending,
                       ...(pending.type === "counter" ? { pin } : {}),
-                      ...(modal === "approval" ? { password } : {}),
+                      ...(modal === "approval" || modal === "pin" ? { password } : {}),
                     });
                 }}
               >
@@ -2077,6 +2098,21 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               {catalog.categories.map((c) => (
                 <div className="data-row" key={c}>
                   <b>{c}</b>
+                  <Btn
+                    onClick={() => {
+                      const next = window.prompt("Rename category", c);
+                      if (next?.trim())
+                        send({
+                          ...base,
+                          type: "category",
+                          name: next.trim(),
+                          previous: c,
+                          remove: false,
+                        });
+                    }}
+                  >
+                    Rename
+                  </Btn>
                   <Btn onClick={() => send({ ...base, type: "category", name: c, remove: true })}>
                     Delete category
                   </Btn>
@@ -2130,6 +2166,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       {t.kind} · {t.rate}% {t.inclusive ? "inclusive" : ""}
                     </small>
                   </div>
+                  <Btn onClick={() => setTax(structuredClone(t))}>Edit tax slab</Btn>
                   <Btn onClick={() => send({ ...base, type: "tax", slab: t, remove: true })}>
                     Delete tax slab
                   </Btn>

@@ -98,6 +98,7 @@ export const commandSchema = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("category"),
     name: z.string().trim().min(1).max(60),
+    previous: z.string().max(60).optional(),
     remove: z.boolean(),
   }),
   z.object({
@@ -219,7 +220,7 @@ export function applyCommand(
 ) {
   const s = structuredClone(snapshot);
   let sale: Sale | null = null;
-  let tickets: { kind: string; table: string; lines: Line[] }[] = [];
+  let tickets: { kind: string; table: string; lines: Line[]; discount?: number }[] = [];
   let message = "Saved to Cloud.";
   let action: string = c.type;
   let counterAction: string | null = null;
@@ -250,8 +251,15 @@ export function applyCommand(
       throw Error("Insufficient stock. Ask Admin to update inventory.");
   };
   const day = indiaDay(time);
+  if (
+    ["settle", "cash"].includes(c.type) &&
+    s.register.closes.some((close) => indiaDay(close.time) === day)
+  )
+    throw Error("Today has been closed. Start the next cash day tomorrow.");
   switch (c.type) {
     case "saveItem": {
+      if (c.item.unit === "ml" && c.item.variants.some((v) => v.ml <= 0))
+        throw Error("Each liquor measure must specify ml deduction.");
       if (!s.catalog.categories.includes(c.item.category))
         throw Error("Create this category first.");
       if (
@@ -283,6 +291,15 @@ export function applyCommand(
       action = "Deleted menu item";
       break;
     case "category":
+      if (c.previous) {
+        if (s.catalog.categories.includes(c.name)) throw Error("Category name already exists.");
+        s.catalog.categories = s.catalog.categories.map((n) => (n === c.previous ? c.name : n));
+        s.catalog.items = s.catalog.items.map((i) =>
+          i.category === c.previous ? { ...i, category: c.name } : i,
+        );
+        action = "Renamed category: " + c.previous + " → " + c.name;
+        break;
+      }
       if (c.remove) {
         if (s.catalog.items.some((i) => i.category === c.name))
           throw Error("Move or delete category items first.");

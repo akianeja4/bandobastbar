@@ -133,6 +133,19 @@ export async function execute(client: Client, id: string, c: Command) {
   const a = await actor(client, id);
   if (a.role === "pending")
     throw Error("Admin must assign an active role before you can use the till.");
+  if (
+    [
+      "saveItem",
+      "deleteItem",
+      "category",
+      "tax",
+      "settings",
+      "tableSettings",
+      "openingStock",
+    ].includes(c.type) &&
+    !a.isAdmin
+  )
+    throw Error("Only designated Admin accounts can change configuration.");
   const db = await adminClient();
   const s = await snapshot();
   if (c.revision !== s.revision) throw Error("Till changed. Refresh and try again.");
@@ -143,7 +156,10 @@ export async function execute(client: Client, id: string, c: Command) {
   if (c.type === "counter") {
     if (a.role === "captain") throw Error("Captains cannot open the register or drawer.");
     if (privileged(a.role, a.isAdmin)) await verifyPassword(a, c.password);
-    else await verifyPin(a, c.pin);
+    else {
+      await verifyPassword(a, c.password);
+      await verifyPin(a, c.pin);
+    }
   }
   const b = bounds();
   let expected =
@@ -168,7 +184,16 @@ export async function execute(client: Client, id: string, c: Command) {
       .single();
     if (error || !data) throw Error("Invoice not found.");
     const sale = data.payload as unknown as Sale;
-    result.tickets = [{ kind: "Tax Invoice", table: sale.table, lines: sale.lines }];
+    result.tickets = [
+      {
+        kind: "Tax Invoice",
+        table: sale.table,
+        lines: sale.lines,
+        discount: sale.lines.length
+          ? (sale.discount / sale.lines.reduce((sum, l) => sum + l.price * l.qty, 0)) * 100
+          : 0,
+      },
+    ];
   }
   if (result.pulse && c.type !== "counter") {
     if (s.register.counterOwner !== a.id)
@@ -222,42 +247,20 @@ export async function changeStaff(
     throw Error("Only designated Admin emails can receive Admin access.");
   if (data.userId === id && data.role !== "admin")
     throw Error("You cannot revoke your own Admin access.");
-  if (data.role === "pending") await db.from("pos_staff_roles").delete().eq("user_id", data.userId);
-  else {
-    const { error: err } = await db
-      .from("pos_staff_roles")
-      .upsert({ user_id: data.userId, role: data.role, enabled: true });
-    if (err) throw Error("Role update failed.");
-  }
+  let pinHash: string | null = null;
   if (data.pin) {
     const salt = randomBytes(24).toString("hex");
     const derived = (await slow(data.pin, salt, 64)) as Buffer;
-    const { error: err } = await db
-      .from("counter_credentials")
-      .upsert({
-        user_id: data.userId,
-        pin_hash: salt + ":" + derived.toString("hex"),
-        session_version: Date.now() % 2147483647,
-      });
-    if (err) throw Error("PIN reset failed.");
-    await db
-      .from("counter_attempts")
-      .delete()
-      .in("key", ["pin:" + data.userId, "pin-day:" + data.userId]);
+    pinHash = salt + ":" + derived.toString("hex");
   }
-  await db
-    .from("pos_audit_logs")
-    .insert({
-      user_id: a.id,
-      user_name: a.name,
-      role: a.role,
-      action:
-        "Set role " +
-        data.role +
-        " for " +
-        (user.email ?? data.userId) +
-        (data.pin ? " and reset Counter PIN" : ""),
-    });
+  const { error: changeError } = await db.rpc("pos_change_staff", {
+    _actor: a.id,
+    _actor_name: a.name,
+    _target: data.userId,
+    _role: data.role,
+    _pin_hash: pinHash as unknown as string,
+  });
+  if (changeError) throw Error("Staff access update failed. No changes were saved.");
   return { ok: true };
 }
 export async function adminData(client: Client, id: string, offset: number) {

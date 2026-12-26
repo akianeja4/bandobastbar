@@ -318,6 +318,16 @@ export type Database = {
           staff_role: Database["public"]["Enums"]["app_role"]
         }[]
       }
+      pos_change_staff: {
+        Args: {
+          _actor: string
+          _actor_name: string
+          _pin_hash: string
+          _role: string
+          _target: string
+        }
+        Returns: undefined
+      }
       pos_collect_due: {
         Args: { _id: string; _name: string; _role: string; _user_id: string }
         Returns: undefined

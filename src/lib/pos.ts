@@ -126,7 +126,12 @@ export function stockAfter(items: Item[], lines: Line[]) {
   });
 }
 export function rate(price: number, section: string, settings: State["settings"], time: Date) {
-  const hh = time.toTimeString().slice(0, 5);
+  const hh = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(time);
   const start = settings.happyStart,
     end = settings.happyEnd;
   const active = start !== end && (start < end ? hh >= start && hh < end : hh >= start || hh < end);

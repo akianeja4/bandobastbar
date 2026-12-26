@@ -1,10 +1,11 @@
 # Revised POS
-- [ ] Empty initial data and exactly Counter Sale plus Table 1–12.
-- [ ] Cloud-backed authoritative inventory, orders, sales and settings with transactional writes.
-- [ ] Designated Admin editing, staff role management and protected counter credentials.
-- [ ] Account-bound counter verification, immutable access/audit records and Admin exports.
-- [ ] Preserve core billing, stock, tickets, splits, table operations, reports and cash close.
-- [ ] Exercise permissions, clean floor, billing rules and browser flows.
-- [ ] Owner confirmation and physical printer/drawer tests need the actual account and hardware.
-- [ ] Additional designated Admin emails await the owner's addresses.
-- [ ] Designate akshataneja02@gmail.com as additional Admin after confirmation.
+- [x] Empty initial data and exactly Counter Sale plus Table 1–12; no legacy data imported or deleted.
+- [x] Cloud-backed authoritative inventory, orders, sales and settings with revision-checked transactional writes.
+- [x] Designated Admin editing, user/role management and private salted counter credentials.
+- [x] Account-bound counter verification, immutable server-time access/audit records and paginated Admin exports.
+- [x] Preserved billing, stock, KOT/BOT, reprints, splits, transfer/merge, reports, cash close and printer controls.
+- [x] Tested clean floor, real Cloud Cashier loading, access locks, CSV export and pure billing/permission rules.
+- [x] Reserved both owner-authorized Admin emails for confirmation-triggered access.
+- [ ] Owners must create and confirm their accounts; successful Admin management and counter opening need their account/password and configured staff PINs.
+- [ ] Physical printer/drawer tests require the actual restaurant hardware.
+- [ ] Confirm Maharashtra tax treatment and enter the real menu before live service.
