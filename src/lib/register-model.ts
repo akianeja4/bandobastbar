@@ -1,0 +1,543 @@
+import { z } from "zod";
+import {
+  makeState,
+  totals,
+  round,
+  stockAfter,
+  rate,
+  tableName,
+  type Item,
+  type Line,
+  type Table,
+  type Sale,
+  type State,
+} from "./pos";
+const finite = z.number().finite();
+const positive = finite.min(0);
+export const itemSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().trim().min(1).max(100),
+  category: z.string().trim().min(1).max(60),
+  kind: z.enum(["food", "drink"]),
+  price: positive,
+  unit: z.string().trim().min(1).max(30),
+  tax: positive.max(100),
+  inclusive: z.boolean(),
+  taxKind: z.string().max(20).optional(),
+  stock: positive,
+  opening: positive,
+  low: positive,
+  variants: z
+    .array(z.object({ label: z.string().trim().min(1).max(30), price: positive, ml: positive }))
+    .min(1)
+    .max(20),
+  recipe: z.array(z.object({ id: z.string().min(1), amount: positive })).max(20),
+});
+export const settingsSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  gstin: z.string().max(40),
+  fssai: z.string().max(40),
+  header: z.string().max(200).optional(),
+  footer: z.string().max(300),
+  width: z.enum(["58", "80"]),
+  float: positive,
+  pinHash: z.literal(""),
+  happyStart: z.string().regex(/^\d{2}:\d{2}$/),
+  happyEnd: z.string().regex(/^\d{2}:\d{2}$/),
+  happyDiscount: positive.max(100),
+  tiers: z.record(z.string(), finite.min(0.01).max(10)),
+  drawerPin: z.number().int().min(0).max(1),
+});
+export type TaxSlab = {
+  id: string;
+  name: string;
+  rate: number;
+  kind: "GST" | "VAT" | "Exempt";
+  inclusive: boolean;
+};
+export type Catalog = {
+  items: Item[];
+  categories: string[];
+  taxSlabs: TaxSlab[];
+  settings: State["settings"];
+};
+export type Register = {
+  tables: Table[];
+  cash: State["cash"];
+  closes: State["closes"];
+  counterOwner: string | null;
+  day: string;
+};
+export type Snapshot = { revision: number; catalog: Catalog; register: Register };
+export type Role = "admin" | "manager" | "cashier" | "captain" | "pending";
+export type Actor = { id: string; name: string; email: string; role: Role; isAdmin: boolean };
+export type Log = {
+  id: string;
+  user_id: string;
+  user_name: string;
+  role?: string;
+  assigned_role?: string;
+  action: string;
+  user_email?: string;
+  created_at: string;
+};
+export type StaffRow = {
+  user_id: string;
+  display_name: string;
+  email: string;
+  confirmed: boolean;
+  role: string | null;
+  enabled: boolean;
+  has_pin: boolean;
+};
+const base = { revision: z.number().int().min(0), password: z.string().max(200).optional() };
+export const commandSchema = z.discriminatedUnion("type", [
+  z.object({ ...base, type: z.literal("saveItem"), item: itemSchema }),
+  z.object({ ...base, type: z.literal("deleteItem"), id: z.string() }),
+  z.object({
+    ...base,
+    type: z.literal("category"),
+    name: z.string().trim().min(1).max(60),
+    remove: z.boolean(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("tax"),
+    slab: z.object({
+      id: z.string(),
+      name: z.string().trim().min(1).max(60),
+      rate: positive.max(100),
+      kind: z.enum(["GST", "VAT", "Exempt"]),
+      inclusive: z.boolean(),
+    }),
+    remove: z.boolean(),
+  }),
+  z.object({ ...base, type: z.literal("settings"), settings: settingsSchema }),
+  z.object({
+    ...base,
+    type: z.literal("tableSettings"),
+    table: z.string(),
+    seats: positive.int().max(30),
+  }),
+  z.object({ ...base, type: z.literal("openingStock") }),
+  z.object({
+    ...base,
+    type: z.literal("add"),
+    table: z.string(),
+    itemId: z.string(),
+    variant: z.number().int().min(0),
+    note: z.string().max(300),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("quantity"),
+    table: z.string(),
+    lineId: z.string(),
+    delta: z.union([z.literal(1), z.literal(-1)]),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("note"),
+    table: z.string(),
+    note: z.string().max(300),
+    guest: z.boolean(),
+  }),
+  z.object({ ...base, type: z.literal("send"), table: z.string() }),
+  z.object({
+    ...base,
+    type: z.literal("print"),
+    table: z.string(),
+    kind: z.enum(["KOT", "BOT", "Tax Invoice"]),
+    reprint: z.boolean(),
+    saleId: z.string().optional(),
+  }),
+  z.object({ ...base, type: z.literal("discount"), table: z.string(), amount: positive.max(100) }),
+  z.object({
+    ...base,
+    type: z.literal("transfer"),
+    table: z.string(),
+    target: z.string(),
+    merge: z.boolean(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("settle"),
+    table: z.string(),
+    mode: z.enum(["All", "By item", "Equally", "Food vs liquor"]),
+    ids: z.array(z.string()).max(200),
+    method: z.enum(["Cash", "UPI", "Card", "Split", "Credit"]),
+    tender: positive,
+    cash: positive,
+    customer: z.string().max(100),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("cash"),
+    amount: positive,
+    kind: z.enum(["Opening float", "Pay in", "Paid out"]),
+    note: z.string().trim().min(1).max(200),
+  }),
+  z.object({ ...base, type: z.literal("close"), actual: positive }),
+  z.object({
+    ...base,
+    type: z.literal("counter"),
+    action: z.enum(["Opened Counter", "Closed Counter", "Manual Drawer Open"]),
+    pin: z.string().max(20),
+  }),
+]);
+export type Command = z.infer<typeof commandSchema>;
+export function emptySnapshot(): Snapshot {
+  const s = makeState();
+  return {
+    revision: 0,
+    catalog: { items: [], categories: [], taxSlabs: [], settings: s.settings },
+    register: { tables: s.tables, cash: [], closes: [], counterOwner: null, day: "" },
+  };
+}
+export const privileged = (role: Role, isAdmin = false) => isAdmin || role === "manager";
+export function needsApproval(c: Command, s: Snapshot) {
+  const t = "table" in c ? s.register.tables.find((t) => t.id === c.table) : null;
+  return (
+    c.type === "discount" ||
+    c.type === "close" ||
+    c.type === "cash" ||
+    (c.type === "print" && (c.reprint || !!c.saleId || t?.status === "printed")) ||
+    (c.type === "transfer" && c.merge) ||
+    (c.type === "quantity" && !!t?.lines.some((l) => l.id === c.lineId && l.qty + c.delta < l.sent))
+  );
+}
+export function indiaDay(time: number) {
+  return new Date(time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+export function applyCommand(
+  snapshot: Snapshot,
+  c: Command,
+  actor: Actor,
+  time: number,
+  uid: () => string,
+  expectedCash = 0,
+) {
+  const s = structuredClone(snapshot);
+  let sale: Sale | null = null;
+  let tickets: { kind: string; table: string; lines: Line[] }[] = [];
+  let message = "Saved to Cloud.";
+  let action: string = c.type;
+  let counterAction: string | null = null;
+  let pulse = false;
+  if (actor.role === "pending") throw Error("An Admin must assign an active staff role first.");
+  const config = [
+    "saveItem",
+    "deleteItem",
+    "category",
+    "tax",
+    "settings",
+    "tableSettings",
+    "openingStock",
+  ].includes(c.type);
+  if (config && !actor.isAdmin)
+    throw Error("Only designated Admin accounts can edit the menu or settings.");
+  if (needsApproval(c, s) && !privileged(actor.role, actor.isAdmin))
+    throw Error("Manager or Admin approval required.");
+  if (actor.role === "captain" && ["settle", "cash", "close", "counter"].includes(c.type))
+    throw Error("Cashier, Manager or Admin access required.");
+  const t = "table" in c ? s.register.tables.find((t) => t.id === c.table) : undefined;
+  if ("table" in c && !t) throw Error("Select one of the twelve tables or Counter Sale.");
+  if (t?.id === "COUNTER" && c.type !== "tableSettings" && s.register.counterOwner !== actor.id)
+    throw Error("Open Counter Sale with your own account verification first.");
+  const deduct = (ls: Line[]) => {
+    s.catalog.items = stockAfter(s.catalog.items, ls);
+    if (s.catalog.items.some((i) => i.stock < 0))
+      throw Error("Insufficient stock. Ask Admin to update inventory.");
+  };
+  const day = indiaDay(time);
+  switch (c.type) {
+    case "saveItem": {
+      if (!s.catalog.categories.includes(c.item.category))
+        throw Error("Create this category first.");
+      if (
+        c.item.recipe.some((r) => !s.catalog.items.some((i) => i.id === r.id && i.id !== c.item.id))
+      )
+        throw Error("Choose valid recipe ingredients.");
+      if (c.item.taxKind === "Exempt" && c.item.tax !== 0)
+        throw Error("Exempt items must have zero tax.");
+      if (s.catalog.items.some((i) => i.id === c.item.id))
+        s.catalog.items = s.catalog.items.map((i) =>
+          i.id === c.item.id ? { ...c.item, taxKind: c.item.taxKind ?? "GST" } : i,
+        );
+      else {
+        if (s.catalog.items.length >= 500) throw Error("This till supports up to 500 menu items.");
+        s.catalog.items.push({ ...c.item, taxKind: c.item.taxKind ?? "GST" });
+      }
+      action = "Saved menu item: " + c.item.name;
+      break;
+    }
+    case "deleteItem":
+      if (
+        s.register.tables.some((t) =>
+          t.lines.some((l) => l.itemId === c.id || l.recipe.some((r) => r.id === c.id)),
+        ) ||
+        s.catalog.items.some((i) => i.recipe.some((r) => r.id === c.id))
+      )
+        throw Error("Item is used by an open order or recipe.");
+      s.catalog.items = s.catalog.items.filter((i) => i.id !== c.id);
+      action = "Deleted menu item";
+      break;
+    case "category":
+      if (c.remove) {
+        if (s.catalog.items.some((i) => i.category === c.name))
+          throw Error("Move or delete category items first.");
+        s.catalog.categories = s.catalog.categories.filter((n) => n !== c.name);
+      } else if (!s.catalog.categories.includes(c.name)) s.catalog.categories.push(c.name);
+      action = (c.remove ? "Deleted" : "Added") + " category: " + c.name;
+      break;
+    case "tax":
+      s.catalog.taxSlabs = c.remove
+        ? s.catalog.taxSlabs.filter((t) => t.id !== c.slab.id)
+        : [
+            ...s.catalog.taxSlabs.filter((t) => t.id !== c.slab.id),
+            { ...c.slab, rate: c.slab.kind === "Exempt" ? 0 : c.slab.rate },
+          ];
+      action = "Updated tax slabs";
+      break;
+    case "settings":
+      s.catalog.settings = { ...c.settings, header: c.settings.header ?? "" };
+      action = "Updated business and hardware settings";
+      break;
+    case "tableSettings":
+      if (t) t.seats = c.seats;
+      action = "Updated table seats";
+      break;
+    case "openingStock":
+      s.catalog.items = s.catalog.items.map((i) => ({ ...i, opening: i.stock }));
+      action = "Recorded daily opening stock";
+      break;
+    case "add": {
+      if (!t) break;
+      if (t.lines.length >= 200) throw Error("This order has reached its line limit.");
+      const item = s.catalog.items.find((i) => i.id === c.itemId);
+      const v = item?.variants[c.variant];
+      if (!item || !v) throw Error("Menu item or variant no longer exists.");
+      const price = rate(
+        v.price,
+        t.id === "COUNTER" ? "Counter Sale" : "Tables",
+        s.catalog.settings,
+        new Date(time),
+      );
+      const existing = t.lines.find(
+        (l) => l.itemId === item.id && l.unit === v.label && l.note === c.note && l.price === price,
+      );
+      if (existing) existing.qty += 1;
+      else
+        t.lines.push({
+          id: uid(),
+          itemId: item.id,
+          name: item.name,
+          kind: item.kind,
+          qty: 1,
+          price,
+          unit: v.label,
+          ml: v.ml,
+          tax: item.tax,
+          inclusive: item.inclusive,
+          sent: 0,
+          note: c.note,
+          recipe: item.recipe,
+        });
+      t.status = "running";
+      t.started = t.started || time;
+      action = "Added " + item.name + " to " + tableName(t.id);
+      break;
+    }
+    case "quantity": {
+      if (!t) break;
+      const l = t.lines.find((l) => l.id === c.lineId);
+      if (!l) throw Error("Order line changed. Refresh first.");
+      const sentRemoved = Math.max(0, l.sent - l.qty - c.delta);
+      if (sentRemoved) deduct([{ ...l, qty: -sentRemoved }]);
+      l.qty += c.delta;
+      l.sent = Math.min(l.sent, l.qty);
+      t.lines = t.lines.filter((l) => l.qty > 0);
+      t.status = t.lines.length ? "running" : "available";
+      action = (sentRemoved ? "Cancelled sent item: " : "Changed quantity: ") + l.name;
+      break;
+    }
+    case "note":
+      if (t) {
+        if (c.guest) t.guest = c.note;
+        else t.lines = t.lines.map((l) => ({ ...l, note: c.note }));
+      }
+      action = c.guest ? "Updated guest" : "Updated order note";
+      break;
+    case "send": {
+      if (!t?.lines.length) throw Error("No order items to send.");
+      const pending = t.lines
+        .filter((l) => l.qty > l.sent)
+        .map((l) => ({ ...l, qty: l.qty - l.sent }));
+      if (!pending.length) throw Error("All items are already sent.");
+      deduct(pending);
+      t.lines.forEach((l) => (l.sent = l.qty));
+      tickets = ["KOT", "BOT"]
+        .map((kind) => ({
+          kind,
+          table: t.id,
+          lines: pending.filter((l) => (kind === "KOT" ? l.kind === "food" : l.kind === "drink")),
+        }))
+        .filter((x) => x.lines.length);
+      action = "Sent KOT / BOT · " + tableName(t.id);
+      message = "Order saved. Food → kitchen · Drinks → bar.";
+      break;
+    }
+    case "print":
+      if (!t?.lines.length && !c.saleId) throw Error("No items to print.");
+      if (!c.saleId && t) {
+        tickets = [
+          {
+            kind: c.kind,
+            table: t.id,
+            lines: t.lines.filter(
+              (l) =>
+                c.kind === "Tax Invoice" ||
+                (c.kind === "KOT" ? l.kind === "food" : l.kind === "drink"),
+            ),
+          },
+        ];
+        if (c.kind === "Tax Invoice") t.status = "printed";
+      }
+      action = (c.reprint || c.saleId ? "Reprinted " : "Printed ") + c.kind;
+      break;
+    case "discount":
+      if (t) t.discount = c.amount;
+      action = "Manual discount " + c.amount + "% · " + tableName(c.table);
+      break;
+    case "transfer": {
+      if (!t || t.id === c.target) throw Error("Choose a different destination.");
+      const dest = s.register.tables.find((t) => t.id === c.target);
+      if (!dest) throw Error("Invalid destination.");
+      if (dest.id === "COUNTER" && s.register.counterOwner !== actor.id)
+        throw Error("Open your counter before transferring into it.");
+      if (!c.merge && dest.lines.length) throw Error("Transfer requires an empty destination.");
+      if (c.merge && dest.discount !== t.discount) throw Error("Match discounts before merging.");
+      dest.lines = [...dest.lines, ...t.lines];
+      dest.status = dest.lines.length ? "running" : "available";
+      dest.started = dest.started || t.started;
+      dest.discount = t.discount;
+      dest.guest = dest.guest || t.guest;
+      t.lines = [];
+      t.status = "available";
+      t.started = 0;
+      t.discount = 0;
+      t.guest = "";
+      action =
+        (c.merge ? "Merged " : "Transferred ") + tableName(t.id) + " → " + tableName(dest.id);
+      break;
+    }
+    case "settle": {
+      if (!t?.lines.length) throw Error("No order to settle.");
+      let lines =
+        c.mode === "By item"
+          ? t.lines.filter((l) => c.ids.includes(l.id))
+          : c.mode === "Food vs liquor"
+            ? t.lines.filter((l) => l.kind === "food")
+            : c.mode === "Equally"
+              ? t.lines.map((l) => ({ ...l, qty: l.qty / 2, sent: l.sent / 2 }))
+              : t.lines;
+      if (!lines.length) throw Error("Select bill items to settle.");
+      const total = totals(lines, t.discount);
+      if (c.method === "Cash" && c.tender < total.total)
+        throw Error("Cash tender must cover the bill.");
+      if (c.method === "Split" && c.cash > total.total)
+        throw Error("Cash portion exceeds the bill.");
+      if (c.method === "Credit" && !c.customer.trim())
+        throw Error("Customer name is required for Khata.");
+      deduct(lines.map((l) => ({ ...l, qty: Math.max(0, l.qty - l.sent) })));
+      sale = {
+        id: "INV-" + uid(),
+        table: tableName(t.id),
+        time,
+        lines,
+        total: total.total,
+        tax: total.tax,
+        discount: total.discount,
+        payments:
+          c.method === "Split"
+            ? [
+                { method: "Cash", amount: c.cash },
+                { method: "UPI", amount: round(total.total - c.cash) },
+              ]
+            : [{ method: c.method, amount: total.total }],
+        customer: c.customer,
+      };
+      t.lines = t.lines
+        .map((l) => {
+          const paid = lines.find((p) => p.id === l.id);
+          return paid
+            ? { ...l, qty: round(l.qty - paid.qty), sent: Math.max(0, round(l.sent - paid.sent)) }
+            : l;
+        })
+        .filter((l) => l.qty > 0);
+      t.status = t.lines.length ? "running" : "available";
+      if (!t.lines.length) {
+        t.started = 0;
+        t.guest = "";
+        t.discount = 0;
+      }
+      pulse = sale.payments.some((p) => p.method === "Cash" && p.amount > 0);
+      action = "Settled " + sale.id;
+      message =
+        "Payment recorded." +
+        (c.method === "Cash" ? " Change " + round(c.tender - total.total) : "");
+      break;
+    }
+    case "cash":
+      if (s.register.day && s.register.day !== day)
+        throw Error("Close the previous day before cash movements.");
+      s.register.day = day;
+      if (c.kind === "Opening float") s.catalog.settings.float = c.amount;
+      else {
+        s.register.cash.push({
+          time,
+          amount: c.kind === "Paid out" ? -c.amount : c.amount,
+          note: c.note,
+        });
+        if (s.register.cash.length > 300)
+          throw Error("Close the current cash day before adding more movements.");
+      }
+      action = c.kind + " · " + c.note;
+      break;
+    case "close":
+      s.register.closes = [
+        { time, expected: expectedCash, actual: c.actual },
+        ...s.register.closes,
+      ].slice(0, 31);
+      s.register.cash = [];
+      s.catalog.settings.float = 0;
+      s.register.day = "";
+      action = "Blind day-end close";
+      message =
+        "Expected " +
+        round(expectedCash) +
+        " · Counted " +
+        c.actual +
+        " · Difference " +
+        round(c.actual - expectedCash);
+      break;
+    case "counter": {
+      if (c.action === "Opened Counter") {
+        if (s.register.counterOwner && s.register.counterOwner !== actor.id)
+          throw Error("Another staff member has this counter open.");
+        s.register.counterOwner = actor.id;
+      } else if (c.action === "Closed Counter") {
+        if (s.register.counterOwner !== actor.id && !actor.isAdmin)
+          throw Error("Only the current operator or Admin can close the counter.");
+        if (s.register.tables.find((t) => t.id === "COUNTER")?.lines.length)
+          throw Error("Settle or transfer the counter bill before closing.");
+        s.register.counterOwner = null;
+      } else pulse = true;
+      counterAction = c.action;
+      action = c.action;
+      message = c.action + " recorded online.";
+      break;
+    }
+  }
+  return { snapshot: s, sale, tickets, message, action, counterAction, pulse };
+}

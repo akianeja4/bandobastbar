@@ -10,7 +10,7 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "Touchscreen-first restaurant and bar POS with offline orders, table service and fast billing.",
+          "Cloud-backed restaurant and bar POS with Counter Sale, twelve tables and protected staff controls.",
       },
       { property: "og:title", content: "Bandobast POS" },
       {

@@ -73,6 +73,7 @@ export type State = {
     name: string;
     gstin: string;
     fssai: string;
+    header?: string;
     footer: string;
     width: string;
     float: number;
@@ -134,116 +135,29 @@ export function rate(price: number, section: string, settings: State["settings"]
   );
 }
 export function makeState(): State {
-  const rows: [string, string, string, number, string, number][] = [
-    ["Jameson Irish Whisky", "Whisky", "drink", 220, "ml", 6000],
-    ["Johnnie Walker Black Label", "Whisky", "drink", 320, "ml", 4500],
-    ["Blenders Pride", "Whisky", "drink", 140, "ml", 7500],
-    ["Royal Stag", "Whisky", "drink", 110, "ml", 6000],
-    ["Jack Daniel’s", "Whisky", "drink", 280, "ml", 3000],
-    ["Chivas Regal 12 Years", "Whisky", "drink", 340, "ml", 2250],
-    ["Kingfisher Premium", "Beer", "drink", 220, "bottle", 48],
-    ["Budweiser Magnum", "Beer", "drink", 320, "bottle", 36],
-    ["Bira 91 White", "Beer", "drink", 280, "bottle", 24],
-    ["Old Monk", "Rum & Vodka", "drink", 100, "ml", 4500],
-    ["Absolut Vodka", "Rum & Vodka", "drink", 220, "ml", 3000],
-    ["Bacardi White", "Rum & Vodka", "drink", 180, "ml", 2250],
-    ["Classic Mojito", "Cocktails", "drink", 350, "glass", 30],
-    ["Whisky Sour", "Cocktails", "drink", 390, "glass", 30],
-    ["Paneer Tikka", "Starters", "food", 280, "plate", 40],
-    ["Chicken Tikka", "Starters", "food", 340, "plate", 40],
-    ["Masala Papad", "Starters", "food", 80, "plate", 60],
-    ["French Fries", "Starters", "food", 160, "plate", 50],
-    ["Butter Chicken", "Main Course", "food", 420, "plate", 30],
-    ["Dal Tadka", "Main Course", "food", 220, "plate", 40],
-    ["Butter Naan", "Breads", "food", 60, "piece", 100],
-    ["Soda", "Mixers", "drink", 40, "bottle", 100],
-    ["Tonic Water", "Mixers", "drink", 100, "can", 60],
-  ];
-  const items: Item[] = rows.map((r, i) => ({
-    id: "i" + i,
-    name: r[0],
-    category: r[1],
-    kind: r[2] as "food" | "drink",
-    price: r[3],
-    unit: r[4],
-    tax: r[2] === "food" ? 5 : r[1] === "Mixers" ? 18 : 0,
-    inclusive: false,
-    stock: r[5],
-    opening: r[5],
-    low: r[4] === "ml" ? 750 : 10,
-    variants:
-      r[4] === "ml"
-        ? [30, 60, 90, 180, 375, 750].map((ml) => ({
-            label: ml + " ml",
-            price: round((r[3] * ml) / 30),
-            ml,
-          }))
-        : r[2] === "food"
-          ? [
-              { label: "Full", price: r[3], ml: 0 },
-              { label: "Half", price: round(r[3] * 0.6), ml: 0 },
-            ]
-          : [{ label: r[4], price: r[3], ml: 0 }],
-    recipe: i === 12 ? [{ id: "i11", amount: 60 }] : i === 13 ? [{ id: "i0", amount: 60 }] : [],
-  }));
-  const tables: Table[] = Array.from({ length: 18 }, (_, i) => ({
-    id: "T" + String(i + 1).padStart(2, "0"),
-    section: i < 8 ? "AC Dining" : i < 14 ? "Bar & Lounge" : "Garden",
-    seats: i % 3 === 0 ? 6 : 4,
-    status: "available",
-    started: 0,
-    lines: [],
-    guest: "",
-    discount: 0,
-  }));
-  const line = (id: string, qty: number): Line => {
-    const it = items.find((x) => x.id === id)!;
-    return {
-      id: "demo-" + id,
-      itemId: id,
-      name: it.name,
-      kind: it.kind,
-      qty,
-      price: it.price,
-      unit: it.variants[0]?.label ?? it.unit,
-      ml: it.variants[0]?.ml ?? 0,
-      tax: it.tax,
-      inclusive: it.inclusive,
-      sent: qty,
-      note: "",
-      recipe: it.recipe,
-    };
-  };
-  for (const [idx, ids] of [
-    [1, ["i0", "i14"]],
-    [3, ["i7", "i15"]],
-    [4, ["i2", "i16"]],
-    [7, ["i12"]],
-    [9, ["i6", "i17"]],
-    [11, ["i10"]],
-    [15, ["i18", "i20"]],
-  ] as [number, string[]][]) {
-    const t = tables[idx];
-    if (t) {
-      t.lines = ids.map((x) => line(x, 2));
-      t.status = idx === 4 ? "printed" : "running";
-      t.started = Date.now() - (idx + 5) * 60000;
-    }
-  }
-  if (tables[6]) tables[6].status = "reserved";
   return {
     version: 1,
-    items,
-    tables,
+    items: [],
+    tables: Array.from({ length: 13 }, (_, n) => ({
+      id: n === 0 ? "COUNTER" : "T" + n,
+      section: n === 0 ? "Counter Sale" : "12 Tables",
+      seats: n === 0 ? 0 : 4,
+      status: "available",
+      started: 0,
+      lines: [],
+      guest: "",
+      discount: 0,
+    })),
     sales: [],
     audit: [],
-    staff: [{ id: "s1", name: "Cashier", role: "Cashier" }],
+    staff: [],
     cash: [],
     closes: [],
     settings: {
       name: "Bandobast",
       gstin: "",
       fssai: "",
+      header: "Bar & Restaurant",
       footer: "Thank you. See you again!",
       width: "80",
       float: 0,
@@ -251,11 +165,13 @@ export function makeState(): State {
       happyStart: "17:00",
       happyEnd: "19:00",
       happyDiscount: 0,
-      tiers: { "AC Dining": 1, "Bar & Lounge": 1, Garden: 1, Takeaway: 1 },
+      tiers: { Tables: 1, "Counter Sale": 1 },
       drawerPin: 0,
     },
   };
 }
+export const tableName = (id: string) =>
+  id === "COUNTER" ? "Counter Sale" : "Table " + id.replace(/^T/, "");
 export function download(text: string, name: string, type = "text/csv;charset=utf-8") {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement("a");

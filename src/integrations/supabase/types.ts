@@ -14,6 +14,91 @@ export type Database = {
   }
   public: {
     Tables: {
+      counter_access_logs: {
+        Row: {
+          action: string
+          assigned_role: string
+          created_at: string
+          id: string
+          user_email: string
+          user_id: string
+          user_name: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          assigned_role: string
+          created_at?: string
+          id?: string
+          user_email: string
+          user_id: string
+          user_name: string
+        }
+        Update: {
+          action?: string
+          assigned_role?: string
+          created_at?: string
+          id?: string
+          user_email?: string
+          user_id?: string
+          user_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "counter_access_logs_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      counter_attempts: {
+        Row: {
+          attempts: number
+          key: string
+          window_start: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempts: number
+          key: string
+          window_start?: string
+        }
+        Update: {
+          attempts?: number
+          key?: string
+          window_start?: string
+        }
+        Relationships: []
+      }
+      counter_credentials: {
+        Row: {
+          pin_hash: string
+          session_version: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          pin_hash: string
+          session_version?: number
+          user_id: string
+        }
+        Update: {
+          pin_hash?: string
+          session_version?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "counter_credentials_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       manager_approvals: {
         Row: {
           action: string
@@ -54,6 +139,127 @@ export type Database = {
         }
         Update: {
           email?: string
+        }
+        Relationships: []
+      }
+      pos_audit_logs: {
+        Row: {
+          action: string
+          created_at: string
+          id: string
+          role: string
+          user_id: string
+          user_name: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          created_at?: string
+          id?: string
+          role: string
+          user_id: string
+          user_name: string
+        }
+        Update: {
+          action?: string
+          created_at?: string
+          id?: string
+          role?: string
+          user_id?: string
+          user_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_audit_logs_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pos_sales: {
+        Row: {
+          created_at: string
+          created_by: string
+          id: string
+          payload: NonNullable<Json>
+          table_name: string
+          total: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by: string
+          id: string
+          payload: NonNullable<Json>
+          table_name: string
+          total: number
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          id?: string
+          payload?: NonNullable<Json>
+          table_name?: string
+          total?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_sales_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pos_staff_roles: {
+        Row: {
+          enabled: boolean
+          role: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          enabled?: boolean
+          role: string
+          user_id: string
+        }
+        Update: {
+          enabled?: boolean
+          role?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_staff_roles_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pos_state: {
+        Row: {
+          catalog: NonNullable<Json>
+          id: number
+          register: NonNullable<Json>
+          revision: number
+        }
+        ComputedFields: never
+        Insert: {
+          catalog: NonNullable<Json>
+          id: number
+          register: NonNullable<Json>
+          revision?: number
+        }
+        Update: {
+          catalog?: NonNullable<Json>
+          id?: number
+          register?: NonNullable<Json>
+          revision?: number
         }
         Relationships: []
       }
@@ -111,6 +317,43 @@ export type Database = {
           staff_id: string
           staff_role: Database["public"]["Enums"]["app_role"]
         }[]
+      }
+      pos_collect_due: {
+        Args: { _id: string; _name: string; _role: string; _user_id: string }
+        Returns: undefined
+      }
+      pos_commit: {
+        Args: {
+          _action: string
+          _catalog: Json
+          _counter_action: string
+          _email: string
+          _name: string
+          _register: Json
+          _revision: number
+          _role: string
+          _sale: Json
+          _user_id: string
+        }
+        Returns: number
+      }
+      pos_daily_report: { Args: { _from: string; _to: string }; Returns: Json }
+      pos_is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      pos_staff_directory: {
+        Args: { _offset?: number }
+        Returns: {
+          confirmed: boolean
+          display_name: string
+          email: string
+          enabled: boolean
+          has_pin: boolean
+          role: string
+          user_id: string
+        }[]
+      }
+      pos_take_attempt: {
+        Args: { _key: string; _limit: number; _minutes: number }
+        Returns: boolean
       }
       set_staff_role: {
         Args: {

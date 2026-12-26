@@ -1,25 +1,23 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, useEffect, type ReactNode } from "react";
+import { useHydrated } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   LayoutGrid,
   UtensilsCrossed,
-  Wine,
   ReceiptText,
   Package,
   ChartNoAxesCombined,
+  Wallet,
   Settings,
-  ChevronDown,
   Plus,
   Search,
   Users,
   Clock3,
-  ArrowUpRight,
-  Printer,
-  Wallet,
   ArrowRight,
+  Printer,
   Minus,
-  Trash2,
   Check,
-  Keyboard,
   ShieldCheck,
   Wifi,
   WifiOff,
@@ -28,45 +26,62 @@ import {
   MoveRight,
   Merge,
   Split,
-  CheckCircle2,
-  Banknote,
-  CreditCard,
-  Smartphone,
-  Flame,
-  Leaf,
+  Wine,
+  LockKeyhole,
+  ChevronDown,
+  Keyboard,
   SlidersHorizontal,
-  BookOpen,
-  PanelLeftClose,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  exportExcel,
-  makeState,
+  readRegister,
+  registerCommand,
+  manageStaff,
+  readAdmin,
+  readSales,
+  collectDue,
+} from "@/lib/register.functions";
+import {
+  emptySnapshot,
+  privileged,
+  needsApproval,
+  indiaDay,
+  type Command,
+  type StaffRow,
+  type TaxSlab,
+  type Log,
+} from "@/lib/register-model";
+import {
   money,
   totals,
-  stockAfter,
-  rate,
-  round,
+  tableName,
   download,
   csv,
-  type State,
-  type Table,
+  exportExcel,
   type Item,
   type Line,
+  type State,
+  type Sale,
 } from "@/lib/pos";
 import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
-import { registerOffline } from "@/lib/offline";
-const icons = [
-  LayoutGrid,
-  UtensilsCrossed,
-  ReceiptText,
-  Package,
-  ChartNoAxesCombined,
-  Wallet,
-  Settings,
+export const views = [
+  "floor",
+  "menu",
+  "bills",
+  "inventory",
+  "reports",
+  "cash",
+  "settings",
+  "admin",
 ];
-export const views = ["floor", "menu", "bills", "inventory", "reports", "cash", "settings"];
 const labels = [
   "Floor & tables",
   "New order",
@@ -75,9 +90,42 @@ const labels = [
   "Reports",
   "Cash drawer",
   "Settings",
+  "Admin dashboard",
 ];
-const mods = ["Ice", "Soda", "Water", "Less spicy", "No onion", "Extra lime"];
-const uid = () => crypto.randomUUID();
+const icons = [
+  LayoutGrid,
+  UtensilsCrossed,
+  ReceiptText,
+  Package,
+  ChartNoAxesCombined,
+  Wallet,
+  Settings,
+  ShieldCheck,
+];
+const mods = ["Ice", "Soda", "Water", "Less Spicy", "No Onion", "Extra Lime"];
+function Btn({
+  children,
+  onClick,
+  primary = false,
+  disabled = false,
+  className = "",
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  primary?: boolean;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      disabled={disabled}
+      className={"btn " + (primary ? "primary " : "") + className}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
 function Field({
   label,
   value,
@@ -86,151 +134,315 @@ function Field({
 }: {
   label: string;
   value: string | number;
-  onChange: (s: string) => void;
+  onChange: (v: string) => void;
   type?: string;
 }) {
   return (
     <label className="field">
       <span>{label}</span>
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        required={type === "email"}
-      />
+      <input type={type} value={value} onChange={(e) => onChange(e.target.value)} />
     </label>
   );
 }
-function Btn({
-  children,
-  onClick,
-  primary = false,
-  className = "",
-  disabled = false,
+function Choice({
+  label,
+  value,
+  onChange,
+  options,
 }: {
-  children: ReactNode;
-  onClick: () => void;
-  primary?: boolean;
-  className?: string;
-  disabled?: boolean;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: { value: string; label: string }[];
 }) {
   return (
-    <button
-      disabled={disabled}
-      className={`btn ${primary ? "primary" : ""} ${className}`}
-      onClick={onClick}
-    >
-      {children}
-    </button>
+    <label className="field">
+      <span>{label}</span>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger aria-label={label} className="choice-trigger">
+          <SelectValue placeholder="Choose…" />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </label>
   );
 }
-export function POSConsole({ view, onView }: { view: string; onView: (s: string) => void }) {
-  const [s, setS] = useState<State | null>(null);
-  const [selected, setSelected] = useState("T02");
-  const [section, setSection] = useState("All sections");
+export function POSConsole({ view, onView }: { view: string; onView: (v: string) => void }) {
+  const hydrated = useHydrated();
+  const qc = useQueryClient();
+  const [signed, setSigned] = useState(false);
+  const [selected, setSelected] = useState("T1");
+  const [modal, setModal] = useState("");
+  const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("All tables");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All items");
-  const [modal, setModal] = useState("");
   const [item, setItem] = useState<Item | null>(null);
-  const [payment, setPayment] = useState("Cash");
-  const [tender, setTender] = useState("");
-  const [part, setPart] = useState("");
-  const [customer, setCustomer] = useState("");
   const [note, setNote] = useState("");
+  const [customer, setCustomer] = useState("");
+  const [tender, setTender] = useState("");
+  const [payment, setPayment] = useState("Cash");
+  const [part, setPart] = useState("");
   const [target, setTarget] = useState("");
-  const [notice, setNotice] = useState("");
+  const [pin, setPin] = useState("");
+  const [password, setPassword] = useState("");
+  const [pending, setPending] = useState<Command | null>(null);
   const [online, setOnline] = useState(true);
   const [connected, setConnected] = useState("");
-  const [now, setNow] = useState(Date.now());
-  const [staff, setStaff] = useState({ id: "", name: "Cashier", role: "Cashier" });
+  const [now, setNow] = useState(0);
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [name, setName] = useState("");
   const [signup, setSignup] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [approval, setApproval] = useState<{ action: string; run: () => void } | null>(null);
-  const [splitIds, setSplitIds] = useState<string[]>([]);
-  const [splitMode, setSplitMode] = useState("By item");
-  const [count, setCount] = useState("");
-  const [cashAmount, setCashAmount] = useState("");
-  const [cashKind, setCashKind] = useState("Pay in");
-  const [storageError, setStorageError] = useState(false);
-  const toast = (text: string) => setNotice(text);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [mode, setMode] = useState("All");
+  const [ids, setIds] = useState<string[]>([]);
+  const [settings, setSettings] = useState<State["settings"] | null>(null);
+  const [catName, setCatName] = useState("");
+  const [tax, setTax] = useState<TaxSlab>({
+    id: "",
+    name: "",
+    rate: 0,
+    kind: "GST",
+    inclusive: false,
+  });
+  const [cashKind, setCashKind] = useState<"Opening float" | "Pay in" | "Paid out">("Pay in");
+  const [amount, setAmount] = useState("");
+  const [staffEdit, setStaffEdit] = useState<StaffRow | null>(null);
+  const [role, setRole] = useState("cashier");
+  const [newPin, setNewPin] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [adminOffset, setAdminOffset] = useState(0);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [tableSeats, setTableSeats] = useState("4");
+  const read = useServerFn(readRegister);
+  const cmd = useServerFn(registerCommand);
+  const adminRead = useServerFn(readAdmin);
+  const salesRead = useServerFn(readSales);
+  const staffWrite = useServerFn(manageStaff);
+  const dueWrite = useServerFn(collectDue);
+  const query = useQuery({
+    queryKey: ["register"],
+    queryFn: () => read(),
+    enabled: hydrated && signed,
+    retry: false,
+  });
+  const data = query.data;
+  const actor = data?.actor;
+  const can = !!actor && actor.role !== "pending";
+  const isAdmin = actor?.isAdmin === true;
+  const snapshot = data?.snapshot ?? emptySnapshot();
+  const catalog = snapshot.catalog;
+  const register = snapshot.register;
+  const table = register.tables.find((t) => t.id === selected);
+  const bill = totals(table?.lines ?? [], table?.discount ?? 0);
+  const report = (data?.report ?? {}) as {
+    total?: number;
+    count?: number;
+    food?: number;
+    bar?: number;
+    payments?: Record<string, number>;
+    top?: { name: string; qty: number }[];
+  };
+  const sales = useQuery({
+    queryKey: ["sales", offset, view],
+    queryFn: () => salesRead({ data: { offset, credit: view === "reports", today: false } }),
+    enabled: signed && can && (view === "bills" || view === "reports"),
+    retry: false,
+  });
+  const admins = useQuery({
+    queryKey: ["admin", adminOffset],
+    queryFn: () => adminRead({ data: { offset: adminOffset } }),
+    enabled: signed && isAdmin && view === "admin",
+    retry: false,
+  });
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("bandobast-pos-v1");
-      setS(saved ? (JSON.parse(saved) as State) : makeState());
-    } catch {
-      setStorageError(true);
-      setS(makeState());
-    }
-    setOnline(navigator.onLine);
-    void registerOffline();
+    if (!hydrated) return;
     const net = () => setOnline(navigator.onLine);
+    net();
+    setNow(Date.now());
     window.addEventListener("online", net);
     window.addEventListener("offline", net);
     const timer = setInterval(() => setNow(Date.now()), 30000);
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) setStaff({ id: "", name: "Cashier", role: "Cashier" });
-      else setTimeout(() => void refreshStaff(), 0);
-    });
-    void refreshStaff();
+    void supabase.auth.getUser().then(({ data }) => setSigned(!!data.user));
+    const onAuth = () =>
+      void supabase.auth.getUser().then(({ data }) => {
+        setSigned(!!data.user);
+        if (!data.user) {
+          setModal("");
+          setNotice("");
+          setPin("");
+          setPassword("");
+        }
+      });
+    window.addEventListener("pos-auth-changed", onAuth);
     return () => {
-      subscription.unsubscribe();
       clearInterval(timer);
       window.removeEventListener("online", net);
       window.removeEventListener("offline", net);
+      window.removeEventListener("pos-auth-changed", onAuth);
     };
-  }, []);
-  async function refreshStaff() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return;
-    const [p, r] = await Promise.all([
-      supabase.from("profiles").select("display_name").eq("id", user.id).single(),
-      supabase.from("user_roles").select("role").eq("user_id", user.id),
-    ]);
-    setStaff({
-      id: user.id,
-      name: p.data?.display_name ?? "Staff",
-      role: r.data?.some((x) => x.role === "manager")
-        ? "Manager"
-        : r.data?.some((x) => x.role === "captain")
-          ? "Captain"
-          : "Cashier",
-    });
-  }
-  const persist = (next: State) => {
-    try {
-      localStorage.setItem("bandobast-pos-v1", JSON.stringify(next));
-      setS(next);
-      setStorageError(false);
-      return true;
-    } catch {
-      setStorageError(true);
-      toast("Storage is full or unavailable. Export a backup before continuing.");
-      return false;
+  }, [hydrated]);
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: ["register"] });
+    void qc.invalidateQueries({ queryKey: ["sales"] });
+    void qc.invalidateQueries({ queryKey: ["admin"] });
+  };
+  function ticket(kind: string, tab: string, lines: Line[], discount = 0, copy = false) {
+    if (!lines.length) return;
+    const relevant =
+      kind === "Tax Invoice"
+        ? lines
+        : lines.filter((l) => (kind === "KOT" ? l.kind === "food" : l.kind === "drink"));
+    if (!relevant.length) return;
+    const t = totals(relevant, discount);
+    const text = [
+      catalog.settings.name,
+      catalog.settings.header ?? "Bar & Restaurant",
+      kind + (copy ? " · COPY" : ""),
+      tab,
+      new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
+      ...(catalog.settings.gstin ? ["GSTIN " + catalog.settings.gstin] : []),
+      ...(catalog.settings.fssai ? ["FSSAI " + catalog.settings.fssai] : []),
+      ...relevant.map(
+        (l) =>
+          `${l.qty} × ${l.name} (${l.unit})${kind === "Tax Invoice" ? " " + money(l.price * l.qty) : ""}${l.note ? "\n  " + l.note : ""}`,
+      ),
+      ...(kind === "Tax Invoice"
+        ? [
+            "Subtotal " + money(t.subtotal),
+            "Discount " + money(t.discount),
+            "Tax " + money(t.tax),
+            "TOTAL " + money(t.total),
+            catalog.settings.footer,
+          ]
+        : []),
+    ].join("\n");
+    if (connected) {
+      void rawPrint(text).catch((e) => setNotice(e instanceof Error ? e.message : "Print failed"));
+      return;
     }
-  };
-  const update = (fn: (x: State) => State) => {
-    if (s) persist(fn(s));
-  };
-  const audit = (state: State, action: string) => ({
-    ...state,
-    audit: [{ id: uid(), time: Date.now(), staff: staff.name, action }, ...state.audit],
+    const el = document.getElementById("receipt");
+    if (el) {
+      el.textContent = text;
+      el.style.whiteSpace = "pre-wrap";
+      el.style.width = catalog.settings.width + "mm";
+      document.documentElement.style.setProperty("--receipt-width", catalog.settings.width + "mm");
+      window.print();
+    }
+  }
+  const mutation = useMutation({
+    mutationFn: (c: Command) => cmd({ data: c }),
+    onSuccess: (r) => {
+      setModal("");
+      setPending(null);
+      setPin("");
+      setPassword("");
+      setNotice(r.message);
+      invalidate();
+      for (const t of r.tickets)
+        ticket(
+          t.kind,
+          t.table.startsWith("T") ? tableName(t.table) : t.table,
+          t.lines,
+          table?.discount ?? 0,
+        );
+      if (r.pulse) {
+        if (connected)
+          void openDrawer(r.snapshot.catalog.settings.drawerPin)
+            .then(() => setNotice(r.message + " Drawer pulse sent."))
+            .catch((e) =>
+              setNotice(
+                "Cloud action recorded, but drawer pulse failed: " +
+                  (e instanceof Error ? e.message : "hardware unavailable"),
+              ),
+            );
+        else setNotice(r.message + " No direct printer connected; drawer did not open.");
+      }
+    },
+    onError: (e) => {
+      setPassword("");
+      setPin("");
+      setNotice(e instanceof Error ? e.message : "Cloud action failed.");
+    },
   });
-  const table = s?.tables.find((t) => t.id === selected);
-  const bill = totals(table?.lines ?? [], table?.discount ?? 0);
-  const active = s?.tables.filter((t) => t.lines.length) ?? [];
+  const staffMutation = useMutation({
+    mutationFn: (d: Parameters<typeof staffWrite>[0]) => staffWrite(d),
+    onSuccess: () => {
+      setModal("");
+      setPassword("");
+      setNewPin("");
+      setNotice("Staff role and Counter PIN changes recorded online.");
+      invalidate();
+    },
+    onError: (e) => {
+      setPassword("");
+      setNewPin("");
+      setNotice(e instanceof Error ? e.message : "Role update failed");
+    },
+  });
+  const dueMutation = useMutation({
+    mutationFn: (id: string) => dueWrite({ data: { id } }),
+    onSuccess: () => {
+      setNotice("Khata payment recorded as received via UPI.");
+      invalidate();
+    },
+    onError: (e) => setNotice(e instanceof Error ? e.message : "Collection failed"),
+  });
+  const busy = mutation.isPending || staffMutation.isPending || dueMutation.isPending;
+  function send(c: Command) {
+    if (!can) {
+      setNotice("Sign in with a confirmed account; Admin must assign your staff role.");
+      setModal("auth");
+      return;
+    }
+    if (!online) {
+      setNotice("A connection is required. No order or payment was changed.");
+      return;
+    }
+    if (c.type === "counter" || needsApproval(c, snapshot)) {
+      setPending(c);
+      setPin("");
+      setPassword("");
+      setNotice("");
+      setModal(
+        c.type === "counter" && !privileged(actor?.role ?? "pending", isAdmin) ? "pin" : "approval",
+      );
+    } else mutation.mutate(c);
+  }
+  const base = { revision: snapshot.revision };
+  const go = (v: string) => {
+    setNotice("");
+    setSearch("");
+    setOffset(0);
+    onView(v);
+  };
+  function selectTable(id: string) {
+    if (id === "COUNTER" && register.counterOwner !== actor?.id) {
+      send({ ...base, type: "counter", action: "Opened Counter", pin: "" });
+      return;
+    }
+    setSelected(id);
+  }
+  function newOrder() {
+    const t = register.tables.find((t) => t.id !== "COUNTER" && t.status === "available");
+    if (t) {
+      setSelected(t.id);
+      go("menu");
+    } else setNotice("All twelve tables are occupied. Use Counter Sale if available.");
+  }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === "INPUT") return;
       if (e.key === "F9") {
         e.preventDefault();
-        guard("Manual cash drawer open", () => void drawer());
+        send({ ...base, type: "counter", action: "Manual Drawer Open", pin: "" });
       }
       if (e.key === "F2") {
         e.preventDefault();
@@ -239,388 +451,162 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
       if (e.key === "F8") {
         e.preventDefault();
         if (table?.lines.length) {
-          setPayment("Cash");
-          setTender("");
+          setMode("All");
           setModal("payment");
         }
       }
-      if (e.key === "Escape") setModal("");
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
-  async function guard(action: string, run: () => void) {
-    if (!navigator.onLine) {
-      toast("Manager approval requires an internet connection. Ordinary orders remain available.");
-      return;
-    }
-    setApproval({ action, run });
-    setModal("approval");
-  }
-  async function approve() {
-    if (!approval) return;
-    setBusy(true);
+  async function exportInvoices(excel = false) {
+    setExportBusy(true);
     try {
-      const {
-        data: { user },
-        error,
-      } = await supabase.auth.getUser();
-      if (error || !user) throw Error("Sign in with a confirmed manager account first.");
-      const { error: err } = await supabase
-        .from("manager_approvals")
-        .insert({ manager_id: user.id, action: approval.action });
-      if (err) throw Error("This account has no Manager role. Owner provisioning is required.");
-      const run = approval.run;
-      setModal("");
-      setApproval(null);
-      setNotice("");
-      run();
+      let all: Sale[] = [];
+      let off = 0;
+      for (;;) {
+        const page = await salesRead({ data: { offset: off, credit: false, today: true } });
+        if (!page.length) break;
+        all = all.concat(page);
+        off += page.length;
+      }
+      if (excel) await exportExcel(all);
+      else
+        download(
+          csv([
+            ["Invoice", "Table", "Server date", "Total", "Tax", "Payment", "Customer"],
+            ...all.map((s) => [
+              s.id,
+              s.table,
+              new Date(s.time).toISOString(),
+              s.total,
+              s.tax,
+              s.payments.map((p) => p.method + ": " + p.amount).join("; "),
+              s.customer,
+            ]),
+          ]),
+          "bandobast-sales.csv",
+        );
+      setNotice("Today’s invoices exported from Cloud.");
     } catch (e) {
-      toast(e instanceof Error ? e.message : "Approval failed");
+      setNotice(e instanceof Error ? e.message : "Export failed. No file was offered.");
     } finally {
-      setBusy(false);
+      setExportBusy(false);
     }
   }
-  async function drawer() {
+  async function exportLogs() {
+    setExportBusy(true);
     try {
-      await openDrawer(s?.settings.drawerPin ?? 0);
-      toast("Drawer pulse sent.");
-      update((x) => audit(x, "Opened cash drawer"));
-    } catch (e) {
-      toast(e instanceof Error ? e.message : "Drawer unavailable");
-    }
-  }
-  if (!s) return <div className="loading">Preparing your till…</div>;
-  const settings = s.settings;
-  const sections = ["All sections", "AC Dining", "Bar & Lounge", "Garden", "Takeaway"];
-  const available = s.tables.filter((t) => t.status === "available").length;
-  const counts = {
-    available,
-    running: s.tables.filter((t) => t.status === "running").length,
-    printed: s.tables.filter((t) => t.status === "printed").length,
-    reserved: s.tables.filter((t) => t.status === "reserved").length,
-  };
-  const setTable = (change: Partial<Table>) =>
-    update((x) => ({
-      ...x,
-      tables: x.tables.map((t) => (t.id === selected ? { ...t, ...change } : t)),
-    }));
-  const newOrder = (takeaway = false) => {
-    const free = s.tables.find((t) => t.status === "available");
-    if (takeaway) {
-      const id = "TA" + (s.tables.filter((t) => t.section === "Takeaway").length + 1);
-      update((x) => ({
-        ...x,
-        tables: [
-          ...x.tables,
-          {
-            id,
-            section: "Takeaway",
-            seats: 0,
-            status: "available",
-            started: 0,
-            lines: [],
-            guest: "",
-            discount: 0,
-          },
-        ],
-      }));
-      setSelected(id);
-    } else if (free) setSelected(free.id);
-    else {
-      toast("All tables occupied. Open a named bar tab instead.");
-      return;
-    }
-    onView("menu");
-  };
-  function add(it: Item, variant: { label: string; price: number; ml: number }) {
-    if (!table) return;
-    const price = rate(variant.price, table.section, settings, new Date());
-    const match = table.lines.find(
-      (l) => l.itemId === it.id && l.unit === variant.label && l.note === note && l.price === price,
-    );
-    const lines = match
-      ? table.lines.map((l) => (l.id === match.id ? { ...l, qty: l.qty + 1 } : l))
-      : [
-          ...table.lines,
-          {
-            id: uid(),
-            itemId: it.id,
-            name: it.name,
-            kind: it.kind,
-            qty: 1,
-            price,
-            unit: variant.label,
-            ml: variant.ml,
-            tax: it.tax,
-            inclusive: it.inclusive,
-            sent: 0,
-            note,
-            recipe: it.recipe,
-          },
-        ];
-    setTable({ lines, status: "running", started: table.started || Date.now() });
-    setModal("");
-    setNote("");
-  }
-  function changeQty(l: Line, d: number) {
-    if (!table) return;
-    const run = () =>
-      update((x) =>
-        audit(
-          {
-            ...x,
-            items:
-              l.qty + d < l.sent
-                ? stockAfter(x.items, [{ ...l, qty: -Math.min(l.sent - l.qty - d, -d) }])
-                : x.items,
-            tables: x.tables.map((t) =>
-              t.id === selected
-                ? {
-                    ...t,
-                    lines: t.lines
-                      .map((y) =>
-                        y.id === l.id
-                          ? { ...y, qty: y.qty + d, sent: Math.min(y.sent, y.qty + d) }
-                          : y,
-                      )
-                      .filter((y) => y.qty > 0),
-                  }
-                : t,
-            ),
-          },
-          `${l.qty + d < l.sent ? "Cancelled sent item" : "Quantity change"}: ${l.name} (${d}) at ${selected}`,
-        ),
-      );
-    if (l.qty + d < l.sent) void guard("Cancel sent item: " + l.name, run);
-    else run();
-  }
-  function printTicket(
-    kind: string,
-    lines: Line[] = table?.lines ?? [],
-    reprint = false,
-    context?: { table: string; discount: number; id: string },
-  ) {
-    if (!lines.length) {
-      toast("Nothing to print.");
-      return;
-    }
-    const filtered =
-      kind === "KOT"
-        ? lines.filter((l) => l.kind === "food")
-        : kind === "BOT"
-          ? lines.filter((l) => l.kind === "drink")
-          : lines;
-    if (!filtered.length) return;
-    const t = totals(filtered, context?.discount ?? table?.discount ?? 0);
-    const el = document.getElementById("receipt");
-    if (el) {
-      el.replaceChildren();
-      const h = document.createElement("h2");
-      h.textContent = settings.name + " Bar & Restaurant";
-      el.appendChild(h);
-      for (const text of [
-        kind + (reprint ? " · COPY" : "") + (context ? " · " + context.id : ""),
-        "Table / Tab: " + (context?.table ?? selected),
-        new Date().toLocaleString("en-IN"),
-        ...(settings.gstin ? ["GSTIN: " + settings.gstin] : []),
-        ...(settings.fssai ? ["FSSAI: " + settings.fssai] : []),
-        ...filtered.map(
-          (l) =>
-            `${l.qty} × ${l.name} (${l.unit}) ${kind === "Tax Invoice" ? money(l.qty * l.price) : ""}${l.note ? " — " + l.note : ""}`,
-        ),
-        ...(kind === "Tax Invoice"
-          ? [
-              "Subtotal: " + money(t.subtotal),
-              "Discount: " + money(t.discount),
-              "Tax: " + money(t.tax),
-              "TOTAL: " + money(t.total),
-              settings.footer,
-            ]
-          : []),
-      ]) {
-        const p = document.createElement("p");
-        p.textContent = text;
-        el.appendChild(p);
+      let logs: Log[] = [];
+      let off = 0;
+      for (;;) {
+        const p = await adminRead({ data: { offset: off } });
+        if (!p.logs.length) break;
+        logs = logs.concat(p.logs);
+        off += p.logs.length;
       }
-      el.style.width = settings.width + "mm";
-      document.documentElement.style.setProperty("--receipt-width", settings.width + "mm");
-      if (connected)
-        void rawPrint(el.innerText)
-          .then(() => toast(kind + " sent to printer."))
-          .catch((e) => toast(e instanceof Error ? e.message : "Print failed"));
-      else window.print();
-    }
-  }
-  async function sendTickets() {
-    if (!s || !table) return;
-    const pending = table.lines
-      .filter((l) => l.qty > l.sent)
-      .map((l) => ({ ...l, qty: l.qty - l.sent }));
-    if (!pending.length) {
-      toast("All items already sent.");
-      return;
-    }
-    const stock = stockAfter(s.items, pending);
-    if (stock.some((i) => i.stock < 0)) {
-      toast("Insufficient stock. Update inventory before sending.");
-      return;
-    }
-    update((x) =>
-      audit(
-        {
-          ...x,
-          items: stock,
-          tables: x.tables.map((t) =>
-            t.id === selected ? { ...t, lines: t.lines.map((l) => ({ ...l, sent: l.qty })) } : t,
-          ),
-        },
-        `Sent KOT/BOT for ${selected}`,
-      ),
-    );
-    printTicket("KOT", pending);
-    printTicket("BOT", pending);
-    toast("Order sent. Food → kitchen · Drinks → bar.");
-  }
-  const payLines =
-    splitMode === "Equally" && modal === "split"
-      ? (table?.lines.map((l) => ({ ...l, qty: l.qty / 2, sent: l.sent / 2 })) ?? [])
-      : splitMode === "By item" && modal === "split"
-        ? (table?.lines.filter((l) => splitIds.includes(l.id)) ?? [])
-        : splitMode === "Food vs liquor" && modal === "split"
-          ? (table?.lines.filter((l) => l.kind === "food") ?? [])
-          : (table?.lines ?? []);
-  function settle(lines: Line[] = table?.lines ?? [], keepRest = false) {
-    if (!s || !table || !lines.length) return;
-    const total = totals(lines, table.discount);
-    let payments = [{ method: payment, amount: total.total }];
-    if (payment === "Cash" && Number(tender) < total.total) {
-      toast("Tendered cash must cover the total.");
-      return;
-    }
-    if (payment === "Split") {
-      const cash = Number(part);
-      if (!(cash >= 0 && cash <= total.total)) {
-        toast("Cash portion must be between zero and bill total.");
-        return;
-      }
-      payments = [
-        { method: "Cash", amount: cash },
-        { method: "UPI", amount: round(total.total - cash) },
-      ];
-    }
-    if (payment === "Credit" && !customer.trim()) {
-      toast("Enter the customer name for Khata.");
-      return;
-    }
-    const pending = lines.map((l) => ({ ...l, qty: Math.max(0, l.qty - l.sent) }));
-    const stock = stockAfter(s.items, pending);
-    if (stock.some((i) => i.stock < 0)) {
-      toast("Insufficient stock for this sale.");
-      return;
-    }
-    const remaining = keepRest
-      ? table.lines
-          .map((l) => {
-            const paid = lines.find((y) => y.id === l.id);
-            return paid
-              ? { ...l, qty: l.qty - paid.qty, sent: Math.max(0, l.sent - paid.sent) }
-              : l;
-          })
-          .filter((l) => l.qty > 0)
-      : [];
-    const sale = {
-      id: "INV-" + String(s.sales.length + 1).padStart(4, "0"),
-      table: selected,
-      time: Date.now(),
-      lines,
-      total: total.total,
-      tax: total.tax,
-      discount: total.discount,
-      payments,
-      customer,
-    };
-    if (
-      persist(
-        audit(
-          {
-            ...s,
-            items: stock,
-            sales: [sale, ...s.sales],
-            tables: s.tables.map((t) =>
-              t.id === selected
-                ? {
-                    ...t,
-                    lines: remaining,
-                    status: remaining.length ? "running" : "available",
-                    started: remaining.length ? t.started : 0,
-                    guest: remaining.length ? t.guest : "",
-                    discount: remaining.length ? t.discount : 0,
-                  }
-                : t,
-            ),
-          },
-          `Settled ${sale.id} · ${money(sale.total)}`,
-        ),
-      )
-    ) {
-      setModal("");
-      setTender("");
-      setCustomer("");
-      toast(
-        `${sale.id} settled · ${payment === "Cash" ? "Change " + money(Number(tender) - total.total) : payment}`,
-      );
-      if (payments.some((p) => p.method === "Cash" && p.amount > 0) && connected) void drawer();
-    }
-  }
-  const today = new Date().toDateString();
-  const sales = s.sales.filter((x) => new Date(x.time).toDateString() === today);
-  const totalSales = sales.reduce((sum, x) => sum + x.total, 0);
-  const low = s.items.filter((i) => i.stock <= i.low);
-  const expected =
-    settings.float +
-    s.cash
-      .filter((c) => new Date(c.time).toDateString() === today)
-      .reduce((v, c) => v + c.amount, 0) +
-    sales
-      .flatMap((x) => x.payments)
-      .filter((p) => p.method === "Cash")
-      .reduce((sum, p) => sum + p.amount, 0);
-  const exportSales = () =>
-    download(
-      csv([
-        ["Invoice", "Table", "Date", "Total", "Tax", "Payment", "Customer"],
-        ...sales.map((x) => [
-          x.id,
-          x.table,
-          new Date(x.time).toISOString(),
-          x.total,
-          x.tax,
-          x.payments.map((p) => p.method + ": " + p.amount).join("; "),
-          x.customer,
+      download(
+        csv([
+          ["User ID", "Name", "Email", "Role", "Action", "Exact server timestamp"],
+          ...logs.map((l) => [
+            l.user_id,
+            l.user_name,
+            l.user_email ?? "",
+            l.assigned_role ?? "",
+            l.action,
+            l.created_at,
+          ]),
         ]),
-      ]),
-      "bandobast-sales.csv",
-    );
-  const inventoryExport = () =>
+        "counter-access-logs.csv",
+      );
+      setNotice("Counter access log exported.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Log export failed.");
+    } finally {
+      setExportBusy(false);
+    }
+  }
+  function newItem() {
+    setItem({
+      id: crypto.randomUUID(),
+      name: "",
+      category: catalog.categories[0] ?? "",
+      kind: "food",
+      price: 0,
+      unit: "plate",
+      tax: 0,
+      inclusive: false,
+      taxKind: "GST",
+      stock: 0,
+      opening: 0,
+      low: 0,
+      variants: [
+        { label: "Full", price: 0, ml: 0 },
+        { label: "Half", price: 0, ml: 0 },
+      ],
+      recipe: [],
+    });
+    setModal("edit");
+  }
+  const statusCounts = {
+    available: register.tables.filter((t) => t.id !== "COUNTER" && t.status === "available").length,
+    running: register.tables.filter((t) => t.id !== "COUNTER" && t.status === "running").length,
+    printed: register.tables.filter((t) => t.id !== "COUNTER" && t.status === "printed").length,
+  };
+  const paymentLines =
+    mode === "By item"
+      ? (table?.lines.filter((l) => ids.includes(l.id)) ?? [])
+      : mode === "Food vs liquor"
+        ? (table?.lines.filter((l) => l.kind === "food") ?? [])
+        : mode === "Equally"
+          ? (table?.lines.map((l) => ({ ...l, qty: l.qty / 2, sent: l.sent / 2 })) ?? [])
+          : (table?.lines ?? []);
+  const collectTotal = totals(paymentLines, table?.discount ?? 0).total;
+  function settle() {
+    send({
+      ...base,
+      type: "settle",
+      table: selected,
+      mode: mode as "All" | "By item" | "Equally" | "Food vs liquor",
+      ids,
+      method: payment as "Cash" | "UPI" | "Card" | "Split" | "Credit",
+      tender: Number(tender),
+      cash: Number(part),
+      customer,
+    });
+  }
+  function startPayment(split = false) {
+    setMode(split ? "By item" : "All");
+    setIds([]);
+    setTender("");
+    setPart("");
+    setCustomer("");
+    setPayment("Cash");
+    setModal(split ? "split" : "payment");
+  }
+  const stockExport = () =>
     download(
       csv([
-        ["Item", "Unit", "Opening", "Closing", "Used", "30ml pegs remaining"],
-        ...s.items.map((i) => [
+        ["Item", "Unit", "Opening", "Closing", "Used", "30ml pegs"],
+        ...catalog.items.map((i) => [
           i.name,
           i.unit,
           i.opening,
           i.stock,
-          round(i.opening - i.stock),
+          i.opening - i.stock,
           i.unit === "ml" ? Math.floor(i.stock / 30) : "",
         ]),
       ]),
       "bandobast-stock.csv",
     );
-  const go = (v: string) => {
-    setSearch("");
-    onView(v);
-  };
+  const locked = (
+    <div className="empty-state">
+      <LockKeyhole size={32} />
+      <h2>Admin access only</h2>
+      <p>Only designated Admin accounts can change menu, rates, tax slabs and settings.</p>
+      <Btn onClick={() => setModal("auth")}>Sign in as Admin</Btn>
+    </div>
+  );
   return (
     <div className="pos-shell">
       <aside className="rail">
@@ -633,14 +619,13 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
             return (
               <button
                 key={v}
-                className={`rail-link ${view === v ? "active" : ""}`}
-                onClick={() => go(v)}
-                title={labels[i]}
+                className={"rail-link " + (view === v ? "active" : "")}
                 aria-label={labels[i]}
+                onClick={() => go(v)}
               >
-                <Icon size={22} />
+                <Icon size={21} />
                 <span>
-                  {["Floor", "Order", "Bills", "Stock", "Reports", "Cash", "Settings"][i]}
+                  {["Floor", "Order", "Bills", "Stock", "Reports", "Cash", "Settings", "Admin"][i]}
                 </span>
               </button>
             );
@@ -648,19 +633,18 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
         </div>
         <button
           className="rail-link bottom"
-          onClick={() => setModal("shortcuts")}
           aria-label="Keyboard shortcuts"
+          onClick={() => setModal("shortcuts")}
         >
-          <Keyboard size={22} />
+          <Keyboard size={21} />
           <span>Shortcuts</span>
         </button>
-        <div className="rail-avatar">{staff.name.slice(0, 1)}</div>
       </aside>
       <div className="workspace">
         <header className="topbar">
           <div className="business">
             <strong>
-              {settings.name}
+              {catalog.settings.name}
               <span> BAR & RESTAURANT</span>
             </strong>
             <span className="business-sub">
@@ -668,25 +652,36 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
             </span>
           </div>
           <div className="top-right">
-            <span className={`connection ${online ? "" : "offline"}`}>
-              {online ? <Wifi size={14} /> : <WifiOff size={14} />} {online ? "Online" : "Offline"}
+            <span className={"connection " + (!online ? "offline" : "")}>
+              {online ? <Wifi size={14} /> : <WifiOff size={14} />}{" "}
+              {online ? "Online" : "Offline · read only"}
             </span>
             <div className="header-divider" />
             <span className="date">
-              {new Date(now).toLocaleDateString("en-IN", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              })}
+              {now
+                ? new Date(now).toLocaleDateString("en-IN", {
+                    timeZone: "Asia/Kolkata",
+                    day: "numeric",
+                    month: "short",
+                  })
+                : "—"}
               <small>
-                {new Date(now).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                {now
+                  ? new Date(now).toLocaleTimeString("en-IN", {
+                      timeZone: "Asia/Kolkata",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "—"}
               </small>
             </span>
             <button className="staff-switch" onClick={() => setModal("auth")}>
-              <span className="avatar">{staff.name.slice(0, 1)}</span>
+              <span className="avatar">{actor?.name.slice(0, 1) ?? "S"}</span>
               <span>
-                {staff.name}
-                <small>{staff.role} · Switch user</small>
+                {actor?.name ?? "Sign in"}
+                <small>
+                  {actor ? (actor.isAdmin ? "Admin" : actor.role) : "Staff account required"}
+                </small>
               </span>
               <ChevronDown size={15} />
             </button>
@@ -697,272 +692,233 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
             <div className="page-heading">
               <div>
                 <div className="eyebrow">
-                  EVENING SERVICE <span className="live-dot" /> LIVE
+                  SERVICE REGISTER <span className="live-dot" /> CLOUD
                 </div>
                 <h1>{labels[views.indexOf(view)] ?? "Floor & tables"}</h1>
                 <p>
                   {view === "floor"
-                    ? "A clear view of your floor. A smooth flow of service."
+                    ? "One counter. Twelve tables. A smooth flow of service."
                     : view === "menu"
-                      ? `Taking orders for ${selected} · ${table?.section ?? "Select a table"}`
+                      ? `Taking orders for ${tableName(selected)}`
                       : view === "inventory"
-                        ? "Every bottle, every peg, every plate. Accounted for."
-                        : view === "reports"
-                          ? "Your business, at a glance."
-                          : view === "settings"
-                            ? "Make this till work your way."
-                            : view === "cash"
-                              ? "Keep every rupee accounted for."
-                              : "Open tabs and completed invoices, all in one place."}
+                        ? "Your menu, your rates. Start from a clean slate."
+                        : view === "admin"
+                          ? "Staff access and exact server-time counter records."
+                          : "Every order and every rupee, accounted for."}
                 </p>
               </div>
               <div className="heading-actions">
-                {view === "floor" ? (
+                {view === "floor" && (
+                  <Btn primary disabled={busy || !can} onClick={newOrder}>
+                    <Plus size={18} /> New order <kbd>F2</kbd>
+                  </Btn>
+                )}
+                {view === "inventory" && isAdmin && (
                   <>
-                    <Btn onClick={() => newOrder(true)}>
-                      <Package size={17} /> Takeaway
-                    </Btn>
-                    <Btn primary onClick={() => newOrder()}>
-                      <Plus size={19} /> New order <kbd>F2</kbd>
+                    <Btn onClick={() => setModal("categories")}>Categories & taxes</Btn>
+                    <Btn primary onClick={newItem}>
+                      <Plus size={17} /> Add item
                     </Btn>
                   </>
-                ) : view === "reports" || view === "bills" ? (
-                  <div className="heading-actions">
-                    <Btn onClick={exportSales}>
-                      <Download size={17} /> Export CSV
+                )}
+                {(view === "reports" || view === "bills") && (
+                  <>
+                    <Btn disabled={!can || exportBusy} onClick={() => void exportInvoices()}>
+                      <Download size={16} /> Export CSV
                     </Btn>
-                    <Btn
-                      onClick={() =>
-                        void exportExcel(sales).catch(() =>
-                          toast("Excel export failed. Use CSV instead."),
-                        )
-                      }
-                    >
+                    <Btn disabled={!can || exportBusy} onClick={() => void exportInvoices(true)}>
                       Excel
                     </Btn>
-                  </div>
-                ) : view === "inventory" ? (
-                  <Btn
-                    primary
-                    onClick={() => {
-                      setItem({
-                        id: uid(),
-                        name: "",
-                        category: "Starters",
-                        kind: "food",
-                        price: 0,
-                        unit: "plate",
-                        tax: 5,
-                        inclusive: false,
-                        stock: 0,
-                        opening: 0,
-                        low: 10,
-                        variants: [{ label: "Full", price: 0, ml: 0 }],
-                        recipe: [],
-                      });
-                      setModal("edit");
-                    }}
-                  >
-                    <Plus size={18} /> Add item
-                  </Btn>
-                ) : null}
+                  </>
+                )}
               </div>
             </div>
-            {storageError && (
+            {!signed && hydrated && (
               <div className="warning">
-                Local storage unavailable. Billing cannot be saved safely. Export your backup.
+                Sign in to load the protected Cloud till. The floor below is empty, not sample
+                service data.{" "}
+                <button className="text-btn" onClick={() => setModal("auth")}>
+                  Staff sign in
+                </button>
+              </div>
+            )}
+            {signed && query.isPending && <div className="warning">Loading the Cloud till…</div>}
+            {query.error && (
+              <div className="warning">
+                {query.error instanceof Error ? query.error.message : "Could not load register."}
+                <Btn onClick={() => void query.refetch()}>Retry Cloud load</Btn>
+              </div>
+            )}
+            {signed && actor?.role === "pending" && (
+              <div className="warning">
+                Your account is confirmed, but an Admin must assign an active role before you can
+                access the register.
               </div>
             )}
             {view === "floor" && (
               <>
-                <div className="stats-grid">
-                  {(
-                    [
-                      ["Available", counts.available, "Ready for guests", "available"],
-                      [
-                        "Running",
-                        counts.running,
-                        money(
-                          active
-                            .filter((t) => t.status === "running")
-                            .reduce((sum, t) => sum + totals(t.lines, t.discount).total, 0),
-                        ) + " on floor",
-                        "running",
-                      ],
-                      ["Bill printed", counts.printed, "Awaiting payment", "printed"],
-                      ["Reserved", counts.reserved, "Guests on the way", "reserved"],
-                    ] as const
-                  ).map(([label, n, sub, status]) => (
+                <div className="stats-grid revised-stats">
+                  {[
+                    ["Available", statusCounts.available, "Ready for guests", "available"],
+                    ["Running", statusCounts.running, "Orders in service", "running"],
+                    ["Bill printed", statusCounts.printed, "Awaiting payment", "printed"],
+                  ].map(([label, n, sub, status]) => (
                     <button
-                      className={`stat-card ${status}`}
-                      key={status}
-                      onClick={() => setFilter(filter === label ? "All tables" : label)}
+                      key={String(status)}
+                      className={"stat-card " + status}
+                      onClick={() => setFilter(filter === label ? "All tables" : String(label))}
                     >
                       <div>
                         <span className="status-dot" />
                         {label}
-                        <ArrowUpRight size={15} />
                       </div>
                       <strong>{String(n).padStart(2, "0")}</strong>
                       <small>{sub}</small>
                     </button>
                   ))}
                 </div>
-                <div className="section-tabs">
-                  {sections.map((sec) => (
-                    <button
-                      key={sec}
-                      className={section === sec ? "active" : ""}
-                      onClick={() => setSection(sec)}
-                    >
-                      {sec}
-                      {sec === "All sections" && <span>{s.tables.length}</span>}
-                    </button>
-                  ))}
-                </div>
-                <div className="floor-toolbar">
-                  <div className="search-box">
-                    <Search size={17} />
-                    <input
-                      aria-label="Search tables"
-                      placeholder="Search table or guest…"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                    <kbd>/</kbd>
+                <section className="floor-section">
+                  <div className="section-title">
+                    <Wine size={16} />
+                    <h2>Counter Sale</h2>
+                    <div />
+                    <span>Direct walk-in billing</span>
                   </div>
-                  <button
-                    className="filter-btn"
-                    onClick={() => setFilter(filter === "All tables" ? "Running" : "All tables")}
-                  >
-                    <SlidersHorizontal size={16} />
-                    {filter}
-                    <ChevronDown size={15} />
-                  </button>
-                  <span className="floor-count">
-                    {
-                      s.tables.filter((t) => section === "All sections" || t.section === section)
-                        .length
-                    }{" "}
-                    tables <LayoutGrid size={16} />
-                  </span>
-                </div>
-                {["AC Dining", "Bar & Lounge", "Garden", "Takeaway"]
-                  .filter((sec) => section === "All sections" || section === sec)
-                  .map((sec) => {
-                    const tables = s.tables.filter(
-                      (t) =>
-                        t.section === sec &&
-                        (t.id.toLowerCase().includes(search.toLowerCase()) ||
-                          t.guest.toLowerCase().includes(search.toLowerCase())) &&
-                        (filter === "All tables" ||
-                          t.status ===
-                            (
-                              {
-                                Available: "available",
-                                Running: "running",
-                                "Bill printed": "printed",
-                                Reserved: "reserved",
-                              } as Record<string, string>
-                            )[filter]),
-                    );
-                    if (!tables.length) return null;
-                    return (
-                      <section className="floor-section" key={sec}>
-                        <div className="section-title">
-                          <span className="section-icon">
-                            {sec === "Bar & Lounge" ? (
-                              <Wine size={15} />
-                            ) : sec === "Garden" ? (
-                              <Leaf size={15} />
-                            ) : (
-                              <UtensilsCrossed size={15} />
-                            )}
+                  <div className="counter-card">
+                    <div>
+                      <strong>Counter Sale</strong>
+                      <p>
+                        {register.counterOwner
+                          ? register.counterOwner === actor?.id
+                            ? "Open · You are the operator"
+                            : "Open · Another staff member is operating"
+                          : "Closed · Verify your account to open"}
+                      </p>
+                    </div>
+                    <Btn
+                      primary
+                      disabled={busy || !can}
+                      onClick={() => {
+                        if (register.counterOwner === actor?.id) {
+                          setSelected("COUNTER");
+                          go("menu");
+                        } else
+                          send({ ...base, type: "counter", action: "Opened Counter", pin: "" });
+                      }}
+                    >
+                      {register.counterOwner === actor?.id ? "Go to counter" : "Open Counter Sale"}{" "}
+                      <ArrowRight size={17} />
+                    </Btn>
+                    {register.counterOwner === actor?.id && (
+                      <Btn
+                        disabled={busy}
+                        onClick={() =>
+                          send({ ...base, type: "counter", action: "Closed Counter", pin: "" })
+                        }
+                      >
+                        Close counter
+                      </Btn>
+                    )}
+                  </div>
+                </section>
+                <section className="floor-section">
+                  <div className="section-title">
+                    <UtensilsCrossed size={16} />
+                    <h2>12 Tables</h2>
+                    <span>Table 1–12</span>
+                    <div />
+                  </div>
+                  <div className="floor-toolbar">
+                    <div className="search-box">
+                      <Search size={17} />
+                      <input
+                        aria-label="Search tables"
+                        placeholder="Search table or guest…"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      className="filter-btn"
+                      onClick={() => setFilter(filter === "All tables" ? "Running" : "All tables")}
+                    >
+                      <SlidersHorizontal size={16} />
+                      {filter}
+                    </button>
+                  </div>
+                  <div className="table-grid">
+                    {register.tables
+                      .filter(
+                        (t) =>
+                          t.id !== "COUNTER" &&
+                          (filter === "All tables" ||
+                            t.status ===
+                              (
+                                {
+                                  Running: "running",
+                                  Available: "available",
+                                  "Bill printed": "printed",
+                                } as Record<string, string>
+                              )[filter]) &&
+                          (tableName(t.id).toLowerCase().includes(search.toLowerCase()) ||
+                            t.guest.toLowerCase().includes(search.toLowerCase())),
+                      )
+                      .map((t) => (
+                        <button
+                          key={t.id}
+                          aria-label={tableName(t.id)}
+                          className={
+                            "table-tile " + t.status + (selected === t.id ? " selected" : "")
+                          }
+                          onClick={() => selectTable(t.id)}
+                          onDoubleClick={() => {
+                            selectTable(t.id);
+                            go("menu");
+                          }}
+                        >
+                          <div className="tile-top">
+                            <span>{tableName(t.id)}</span>
+                            <span className="tile-seats">
+                              <Users size={13} />
+                              {t.seats}
+                            </span>
+                          </div>
+                          <span className="tile-status">
+                            <span className="status-dot" />
+                            {t.status === "printed"
+                              ? "Printed / awaiting payment"
+                              : t.status === "running"
+                                ? "Running"
+                                : "Available"}
                           </span>
-                          <h2>{sec}</h2>
-                          <span>{tables.length} tables</span>
-                          <div />
-                          <small>
-                            {sec === "AC Dining"
-                              ? "Comfort meets conversation"
-                              : sec === "Bar & Lounge"
-                                ? "Good spirits. Great company."
-                                : sec === "Garden"
-                                  ? "Under the open sky"
-                                  : ""}
-                          </small>
-                        </div>
-                        <div className="table-grid">
-                          {tables.map((t) => (
-                            <button
-                              key={t.id}
-                              aria-label={`Table ${t.id}`}
-                              className={`table-tile ${t.status} ${selected === t.id ? "selected" : ""}`}
-                              onClick={() => setSelected(t.id)}
-                              onDoubleClick={() => go("menu")}
-                            >
-                              <div className="tile-top">
-                                <span>{t.id}</span>
-                                <span className="tile-seats">
-                                  <Users size={13} />
-                                  {t.seats}
-                                </span>
-                              </div>
-                              <span className="tile-status">
-                                <span className="status-dot" />
-                                {t.status === "printed"
-                                  ? "Bill printed"
-                                  : t.status === "available"
-                                    ? "Available"
-                                    : t.status === "reserved"
-                                      ? "Reserved"
-                                      : "Running"}
-                              </span>
-                              {t.lines.length ? (
-                                <strong>{money(totals(t.lines, t.discount).total)}</strong>
-                              ) : (
-                                <span className="table-empty">
-                                  {t.status === "reserved" ? "Expected guests" : "Ready to seat"}
-                                </span>
-                              )}
-                              <div className="tile-bottom">
-                                {t.started ? (
-                                  <>
-                                    <Clock3 size={12} />
-                                    {Math.max(0, Math.floor((now - t.started) / 60000))} min
-                                    <span>{t.lines.reduce((n, l) => n + l.qty, 0)} items</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <span>
-                                      {t.status === "reserved"
-                                        ? "Reservation"
-                                        : sec === "Bar & Lounge"
-                                          ? "Bar service"
-                                          : "Dine in"}
-                                    </span>
-                                    <Plus size={14} />
-                                  </>
-                                )}
-                              </div>
-                              {selected === t.id && (
-                                <span className="selected-check">
-                                  <Check size={11} />
-                                </span>
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    );
-                  })}
+                          {t.lines.length ? (
+                            <strong>{money(totals(t.lines, t.discount).total)}</strong>
+                          ) : (
+                            <span className="table-empty">Ready to seat</span>
+                          )}
+                          <div className="tile-bottom">
+                            {t.started ? (
+                              <>
+                                <Clock3 size={12} />
+                                {Math.max(0, Math.floor((now - t.started) / 60000))} min
+                                <span>{t.lines.reduce((n, l) => n + l.qty, 0)} items</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>Dine in</span>
+                                <Plus size={14} />
+                              </>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                  </div>
+                </section>
                 <div className="floor-note">
                   <ShieldCheck size={16} />
                   <span>
-                    All orders are saved on this till. Keep serving, even if Wi-Fi takes a break.
-                  </span>
-                  <span className="saved">
-                    <span className="live-dot" /> Locally saved
+                    Authoritative orders, stock and logs live in Cloud. A connection is required to
+                    save changes.
                   </span>
                 </div>
               </>
@@ -970,31 +926,30 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
             {view === "menu" && (
               <>
                 <div className="order-table-selector">
-                  {active.map((t) => (
+                  {register.tables.map((t) => (
                     <button
-                      className={selected === t.id ? "active" : ""}
                       key={t.id}
-                      onClick={() => setSelected(t.id)}
+                      className={selected === t.id ? "active" : ""}
+                      onClick={() => selectTable(t.id)}
                     >
-                      {t.id} <small>{money(totals(t.lines, t.discount).total)}</small>
+                      {tableName(t.id)}
+                      {t.lines.length > 0 && (
+                        <small>{money(totals(t.lines, t.discount).total)}</small>
+                      )}
                     </button>
                   ))}
-                  <Btn onClick={() => newOrder()}>
-                    <Plus size={16} /> Table
-                  </Btn>
                 </div>
                 <div className="search-box menu-search">
-                  <Search size={18} />
+                  <Search size={17} />
                   <input
-                    placeholder="Search your menu…"
                     aria-label="Search menu"
+                    placeholder="Search your menu…"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
-                  <span>{s.items.length} items</span>
                 </div>
                 <div className="category-list">
-                  {["All items", ...new Set(s.items.map((i) => i.category))].map((c) => (
+                  {["All items", ...catalog.categories].map((c) => (
                     <button
                       key={c}
                       className={category === c ? "active" : ""}
@@ -1004,261 +959,208 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                     </button>
                   ))}
                 </div>
-                <div className="menu-grid">
-                  {s.items
-                    .filter(
-                      (i) =>
-                        (category === "All items" || i.category === category) &&
-                        i.name.toLowerCase().includes(search.toLowerCase()),
-                    )
-                    .map((i) => (
-                      <button
-                        className={`menu-item ${i.kind}`}
-                        key={i.id}
-                        onClick={() => {
-                          setItem(i);
-                          setModal("variant");
-                          setNote("");
-                        }}
-                      >
-                        <span className="menu-type">
-                          {i.kind === "drink" ? <Wine size={18} /> : <UtensilsCrossed size={18} />}
-                          <span>{i.category}</span>
-                          <Plus size={17} />
-                        </span>
-                        <strong>{i.name}</strong>
-                        <small>
-                          {i.variants[0]?.label} · {i.tax ? i.tax + "% tax" : "Tax not configured"}
-                        </small>
-                        <div>
-                          <b>
-                            {money(
-                              rate(i.price, table?.section ?? "AC Dining", settings, new Date()),
-                            )}
-                          </b>
-                          <span className={i.stock <= i.low ? "low-text" : ""}>
-                            {i.stock <= i.low ? "Low stock" : "In stock"}
+                {catalog.items.length ? (
+                  <div className="menu-grid">
+                    {catalog.items
+                      .filter(
+                        (i) =>
+                          (category === "All items" || i.category === category) &&
+                          i.name.toLowerCase().includes(search.toLowerCase()),
+                      )
+                      .map((i) => (
+                        <button
+                          key={i.id}
+                          className={"menu-item " + i.kind}
+                          disabled={!can || busy}
+                          onClick={() => {
+                            setItem(i);
+                            setNote("");
+                            setModal("variant");
+                          }}
+                        >
+                          <span className="menu-type">
+                            {i.kind === "food" ? <UtensilsCrossed size={18} /> : <Wine size={18} />}{" "}
+                            {i.category}
+                            <Plus size={17} />
                           </span>
-                        </div>
-                      </button>
-                    ))}
-                </div>
-                {!s.items.length && (
+                          <strong>{i.name}</strong>
+                          <small>
+                            {i.variants[0]?.label} · {i.tax}% {i.taxKind}
+                          </small>
+                          <div>
+                            <b>{money(i.variants[0]?.price ?? i.price)}</b>
+                            <span className={i.stock <= i.low ? "low-text" : ""}>
+                              {i.stock <= i.low ? "Low stock" : "In stock"}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                  </div>
+                ) : (
                   <div className="empty-state">
-                    <BookOpen />
-                    <h2>Your menu starts here</h2>
-                    <p>Add your first item in Inventory.</p>
-                    <Btn primary onClick={() => go("inventory")}>
-                      Manage menu
+                    <UtensilsCrossed size={32} />
+                    <h2>No menu items yet</h2>
+                    <p>Admin can add categories and items in Inventory Manager.</p>
+                    <Btn onClick={() => go("inventory")}>Inventory Manager</Btn>
+                  </div>
+                )}
+              </>
+            )}
+            {view === "inventory" && (
+              <>
+                {!isAdmin && (
+                  <div className="warning">
+                    <LockKeyhole size={16} /> Inventory editing is locked. Only designated Admin
+                    accounts can add, edit or delete.
+                  </div>
+                )}
+                <div className="inventory-summary">
+                  <span>{catalog.items.length} menu items</span>
+                  <span className="low-text">
+                    {catalog.items.filter((i) => i.stock <= i.low).length} low-stock alerts
+                  </span>
+                  <Btn disabled={!can} onClick={stockExport}>
+                    <Download size={16} /> Stock sheet
+                  </Btn>
+                  {isAdmin && (
+                    <Btn onClick={() => send({ ...base, type: "openingStock" })}>
+                      Set opening stock
                     </Btn>
+                  )}
+                </div>
+                {catalog.items.length ? (
+                  <div className="data-card inventory-card">
+                    <div className="inventory-head">
+                      <span>ITEM / CATEGORY</span>
+                      <span>RATE</span>
+                      <span>STOCK</span>
+                      <span>TAX</span>
+                      <span />
+                    </div>
+                    {catalog.items.map((i) => (
+                      <div className="inventory-row" key={i.id}>
+                        <div>
+                          <b>{i.name}</b>
+                          <small>{i.category}</small>
+                        </div>
+                        <span>{money(i.price)}</span>
+                        <span className={i.stock <= i.low ? "low-text" : ""}>
+                          {i.stock} {i.unit}
+                        </span>
+                        <span>{i.tax}%</span>
+                        {isAdmin ? (
+                          <button
+                            className="text-btn"
+                            onClick={() => {
+                              setItem(structuredClone(i));
+                              setModal("edit");
+                            }}
+                          >
+                            Edit
+                          </button>
+                        ) : (
+                          <LockKeyhole size={16} />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty-state">
+                    <Package size={32} />
+                    <h2>No menu items yet</h2>
+                    <p>
+                      No sample categories, items or prices. Admin can create your real menu from
+                      scratch.
+                    </p>
+                    {isAdmin ? (
+                      <div className="heading-actions">
+                        <Btn onClick={() => setModal("categories")}>Add categories & taxes</Btn>
+                        <Btn primary onClick={newItem}>
+                          Add your first item
+                        </Btn>
+                      </div>
+                    ) : (
+                      <Btn onClick={() => setModal("auth")}>Sign in as Admin</Btn>
+                    )}
                   </div>
                 )}
               </>
             )}
             {view === "bills" && (
               <>
-                <div className="section-tabs">
-                  <button className="active">
-                    Open tabs <span>{active.length}</span>
-                  </button>
-                  <button onClick={() => setModal("tab")}>
-                    <Plus size={16} /> Named bar tab
-                  </button>
+                <div className="data-card">
+                  <h2>Open bills</h2>
+                  {register.tables
+                    .filter((t) => t.lines.length)
+                    .map((t) => (
+                      <div className="data-row" key={t.id}>
+                        <div>
+                          <b>{tableName(t.id)}</b>
+                          <small>
+                            {t.guest || "No guest name"} · {t.lines.length} lines
+                          </small>
+                        </div>
+                        <strong>{money(totals(t.lines, t.discount).total)}</strong>
+                        <Btn
+                          onClick={() => {
+                            selectTable(t.id);
+                            go("menu");
+                          }}
+                        >
+                          View bill
+                        </Btn>
+                      </div>
+                    ))}
+                  {!register.tables.some((t) => t.lines.length) && (
+                    <p className="empty-text">No open orders. Select a table to start service.</p>
+                  )}
                 </div>
                 <div className="data-card">
-                  <h2>On the floor</h2>
-                  {active.map((t) => (
-                    <div className="data-row" key={t.id}>
-                      <span className="row-icon">
-                        <ReceiptText size={19} />
-                      </span>
+                  <h2>Completed Cloud invoices</h2>
+                  {sales.error && <p className="warning">Could not load invoices.</p>}
+                  {sales.data?.map((s) => (
+                    <div className="data-row" key={s.id}>
                       <div>
                         <b>
-                          {t.id} {t.guest && "· " + t.guest}
+                          {s.id.slice(0, 18)} · {s.table}
                         </b>
                         <small>
-                          {t.section} · {t.lines.length} line items
+                          {new Date(s.time).toLocaleString("en-IN")} ·{" "}
+                          {s.payments.map((p) => p.method).join(" + ")}
                         </small>
                       </div>
-                      <strong>{money(totals(t.lines, t.discount).total)}</strong>
-                      <Btn
-                        onClick={() => {
-                          setSelected(t.id);
-                          go("menu");
-                        }}
-                      >
-                        View bill <ArrowRight size={16} />
-                      </Btn>
-                    </div>
-                  ))}
-                </div>
-                <div className="data-card">
-                  <h2>
-                    Completed invoices <span className="muted">{sales.length} today</span>
-                  </h2>
-                  {sales.map((sale) => (
-                    <div className="data-row" key={sale.id}>
-                      <div>
-                        <b>
-                          {sale.id} · {sale.table}
-                        </b>
-                        <small>
-                          {new Date(sale.time).toLocaleTimeString()} ·{" "}
-                          {sale.payments.map((p) => p.method).join(" + ")}{" "}
-                          {sale.customer && "· " + sale.customer}
-                        </small>
-                      </div>
-                      <strong>{money(sale.total)}</strong>
+                      <strong>{money(s.total)}</strong>
                       <Btn
                         onClick={() =>
-                          void guard("Reprint " + sale.id, () =>
-                            printTicket("Tax Invoice", sale.lines, true, {
-                              table: sale.table,
-                              discount: sale.lines.length
-                                ? round(
-                                    (sale.discount /
-                                      sale.lines.reduce((sum, l) => sum + l.price * l.qty, 0)) *
-                                      100,
-                                  )
-                                : 0,
-                              id: sale.id,
-                            }),
-                          )
+                          send({
+                            ...base,
+                            type: "print",
+                            table: selected,
+                            kind: "Tax Invoice",
+                            reprint: true,
+                            saleId: s.id,
+                          })
                         }
                       >
                         <Printer size={16} /> Reprint
                       </Btn>
                     </div>
                   ))}
-                  {!sales.length && (
-                    <p className="empty-text">
-                      Settled bills will appear here. A fresh service awaits.
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-            {view === "inventory" && (
-              <>
-                <div className="inventory-summary">
-                  <div>
-                    <Package size={21} />
-                    <span>
-                      <b>{s.items.length}</b> menu items
-                    </span>
+                  {!sales.data?.length && <p className="empty-text">No completed invoices yet.</p>}
+                  <div className="heading-actions">
+                    <Btn
+                      disabled={offset === 0}
+                      onClick={() => setOffset(Math.max(0, offset - 100))}
+                    >
+                      Previous
+                    </Btn>
+                    <Btn
+                      disabled={!sales.data?.length}
+                      onClick={() => setOffset(offset + (sales.data?.length ?? 0))}
+                    >
+                      Next
+                    </Btn>
                   </div>
-                  <div>
-                    <Wine size={21} />
-                    <span>
-                      <b>{s.items.filter((i) => i.unit === "ml").length}</b> liquor bottles
-                    </span>
-                  </div>
-                  <div className="low-text">
-                    <Flame size={21} />
-                    <span>
-                      <b>{low.length}</b> low-stock alerts
-                    </span>
-                  </div>
-                  <Btn onClick={inventoryExport}>
-                    <Download size={16} /> Stock sheet
-                  </Btn>
-                  <Btn
-                    onClick={() =>
-                      void guard("Set daily opening stock", () =>
-                        update((x) =>
-                          audit(
-                            { ...x, items: x.items.map((i) => ({ ...i, opening: i.stock })) },
-                            "Set daily opening stock",
-                          ),
-                        ),
-                      )
-                    }
-                  >
-                    Set opening stock
-                  </Btn>
-                </div>
-                <div className="search-box menu-search">
-                  <Search size={17} />
-                  <input
-                    placeholder="Search inventory…"
-                    aria-label="Search inventory"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </div>
-                <div className="data-card inventory-card">
-                  <div className="inventory-head">
-                    <span>ITEM / CATEGORY</span>
-                    <span>SELLING RATE</span>
-                    <span>STOCK</span>
-                    <span>TAX</span>
-                    <span />
-                  </div>
-                  {s.items
-                    .filter((i) => i.name.toLowerCase().includes(search.toLowerCase()))
-                    .map((i) => (
-                      <div className="inventory-row" key={i.id}>
-                        <div>
-                          <b>{i.name}</b>
-                          <small>
-                            {i.category} · {i.unit}
-                          </small>
-                        </div>
-                        <span>{money(i.price)}</span>
-                        <span className={i.stock <= i.low ? "low-text" : ""}>
-                          {i.stock.toLocaleString()} {i.unit}
-                        </span>
-                        <span>
-                          {i.tax}% {i.inclusive ? "incl." : ""}
-                        </span>
-                        <button
-                          className="text-btn"
-                          onClick={() => {
-                            setItem(structuredClone(i));
-                            setModal("edit");
-                          }}
-                        >
-                          Edit <ArrowUpRight size={14} />
-                        </button>
-                      </div>
-                    ))}
-                </div>
-                <div className="floor-note">
-                  <ShieldCheck size={17} />
-                  <span>
-                    Sample menu & floor data. Replace with your real menu before live service.
-                  </span>
-                  <button
-                    className="text-btn danger"
-                    onClick={() =>
-                      void guard("Wipe sample menu", () => {
-                        if (
-                          s.sales.length ||
-                          active.some((t) => t.lines.some((l) => !l.id.startsWith("demo-")))
-                        ) {
-                          toast("Clear live orders first. Sales history will never be wiped here.");
-                          return;
-                        }
-                        update((x) =>
-                          audit(
-                            {
-                              ...x,
-                              items: [],
-                              tables: x.tables.map((t) => ({
-                                ...t,
-                                lines: [],
-                                status: "available",
-                                started: 0,
-                              })),
-                            },
-                            "Wiped sample menu",
-                          ),
-                        );
-                      })
-                    }
-                  >
-                    Wipe sample data
-                  </button>
                 </div>
               </>
             )}
@@ -1267,168 +1169,92 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                 <div className="report-stats">
                   <div className="metric">
                     <small>TOTAL SALES · TODAY</small>
-                    <strong>{money(totalSales)}</strong>
-                    <span>{sales.length} settled bills</span>
+                    <strong>{money(Number(report.total ?? 0))}</strong>
+                    <span>{report.count ?? 0} settled bills</span>
                   </div>
                   <div className="metric">
                     <small>FOOD SALES</small>
-                    <strong>
-                      {money(
-                        sales.reduce(
-                          (n, x) => n + totals(x.lines.filter((l) => l.kind === "food")).subtotal,
-                          0,
-                        ),
-                      )}
-                    </strong>
+                    <strong>{money(Number(report.food ?? 0))}</strong>
                     <span>Kitchen performance</span>
                   </div>
                   <div className="metric">
                     <small>BAR SALES</small>
-                    <strong>
-                      {money(
-                        sales.reduce(
-                          (n, x) => n + totals(x.lines.filter((l) => l.kind === "drink")).subtotal,
-                          0,
-                        ),
-                      )}
-                    </strong>
+                    <strong>{money(Number(report.bar ?? 0))}</strong>
                     <span>Drinks & mixers</span>
                   </div>
                 </div>
                 <div className="report-columns">
                   <div className="data-card">
                     <h2>Payment breakdown</h2>
-                    {["Cash", "UPI", "Card", "Credit"].map((method) => {
-                      const amount = sales
-                        .flatMap((x) => x.payments)
-                        .filter((p) => p.method === method)
-                        .reduce((n, p) => n + p.amount, 0);
-                      return (
-                        <div className="payment-report" key={method}>
-                          <span>{method}</span>
-                          <div>
-                            <i
-                              style={{
-                                width: Math.max(2, (amount / (totalSales || 1)) * 100) + "%",
-                              }}
-                            />
-                          </div>
-                          <b>{money(amount)}</b>
+                    {["Cash", "UPI", "Card", "Credit"].map((m) => (
+                      <div className="payment-report" key={m}>
+                        <span>{m}</span>
+                        <div>
+                          <i
+                            style={{
+                              width:
+                                Math.min(
+                                  100,
+                                  (Number(report.payments?.[m] ?? 0) / Number(report.total || 1)) *
+                                    100,
+                                ) + "%",
+                            }}
+                          />
                         </div>
-                      );
-                    })}
+                        <b>{money(Number(report.payments?.[m] ?? 0))}</b>
+                      </div>
+                    ))}
                   </div>
                   <div className="data-card">
                     <h2>Top-selling items</h2>
-                    {Object.entries(
-                      sales
-                        .flatMap((x) => x.lines)
-                        .reduce(
-                          (a, l) => ({ ...a, [l.name]: (a[l.name] ?? 0) + l.qty }),
-                          {} as Record<string, number>,
-                        ),
-                    )
-                      .sort((a, b) => b[1] - a[1])
-                      .slice(0, 5)
-                      .map(([name, qty], i) => (
-                        <div className="data-row" key={name}>
-                          <span className="rank">0{i + 1}</span>
-                          <b>{name}</b>
-                          <span>{qty} sold</span>
-                        </div>
-                      ))}
-                    {!sales.length && (
-                      <p className="empty-text">Your bestsellers will show after the first sale.</p>
+                    {report.top?.map((t) => (
+                      <div className="data-row" key={t.name}>
+                        <b>{t.name}</b>
+                        <span>{t.qty} sold</span>
+                      </div>
+                    ))}
+                    {!report.top?.length && (
+                      <p className="empty-text">Your real sales will appear here.</p>
                     )}
                   </div>
                 </div>
                 <div className="data-card">
-                  <h2>
-                    Cancelled sent items{" "}
-                    <span className="muted">
-                      {s.audit.filter((a) => a.action.startsWith("Cancelled sent item")).length}{" "}
-                      events
-                    </span>
-                  </h2>
-                  {s.audit
-                    .filter((a) => a.action.startsWith("Cancelled sent item"))
-                    .map((a) => (
-                      <div className="data-row" key={a.id}>
-                        <div>
-                          <b>{a.action}</b>
-                          <small>
-                            {a.staff} · {new Date(a.time).toLocaleString()}
-                          </small>
-                        </div>
-                      </div>
-                    ))}
-                  <Btn
-                    onClick={() =>
-                      download(
-                        csv([
-                          ["Time", "Staff", "Action"],
-                          ...s.audit.map((a) => [
-                            new Date(a.time).toISOString(),
-                            a.staff,
-                            a.action,
-                          ]),
-                        ]),
-                        "bandobast-audit.csv",
-                      )
-                    }
-                  >
-                    Export audit CSV
-                  </Btn>
-                </div>
-                <div className="data-card">
-                  <h2>
-                    Audit trail <span className="muted">Sensitive actions & service activity</span>
-                  </h2>
-                  {s.audit.slice(0, 30).map((a) => (
-                    <div className="data-row" key={a.id}>
-                      <ShieldCheck size={17} />
+                  <h2>Credit / Khata</h2>
+                  {sales.data?.map((s) => (
+                    <div className="data-row" key={s.id}>
                       <div>
-                        <b>{a.action}</b>
-                        <small>
-                          {a.staff} · {new Date(a.time).toLocaleString()}
-                        </small>
+                        <b>{s.customer}</b>
+                        <small>{s.id.slice(0, 18)}</small>
                       </div>
+                      <strong>
+                        {money(
+                          s.payments
+                            .filter((p) => p.method === "Credit")
+                            .reduce((n, p) => n + p.amount, 0),
+                        )}
+                      </strong>
+                      <Btn
+                        disabled={busy}
+                        onClick={() => {
+                          if (window.confirm("Has this customer paid via UPI outside this app?"))
+                            dueMutation.mutate(s.id);
+                        }}
+                      >
+                        Record UPI received
+                      </Btn>
                     </div>
                   ))}
-                  {!s.audit.length && (
-                    <p className="empty-text">
-                      No activity yet. Manager approvals are also recorded online.
-                    </p>
+                  {!sales.data?.length && (
+                    <p className="empty-text">No outstanding credit found.</p>
                   )}
+                  <Btn
+                    disabled={!sales.data?.length}
+                    onClick={() => setOffset(offset + (sales.data?.length ?? 0))}
+                  >
+                    Next credit page
+                  </Btn>
                 </div>
-                <div className="data-card">
-                  <h2>Credit / Khata</h2>
-                  {s.sales
-                    .filter((x) => x.payments.some((p) => p.method === "Credit"))
-                    .map((x) => (
-                      <div className="data-row" key={x.id}>
-                        <div>
-                          <b>{x.customer}</b>
-                          <small>{x.id}</small>
-                        </div>
-                        <strong>
-                          {money(
-                            x.payments
-                              .filter((p) => p.method === "Credit")
-                              .reduce((n, p) => n + p.amount, 0),
-                          )}
-                        </strong>
-                        <Btn
-                          onClick={() => {
-                            setTarget(x.id);
-                            setModal("credit");
-                          }}
-                        >
-                          Collect due
-                        </Btn>
-                      </div>
-                    ))}
-                </div>
+                {isAdmin && <Btn onClick={() => go("admin")}>View cancellation & audit trail</Btn>}
               </>
             )}
             {view === "cash" && (
@@ -1436,67 +1262,75 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                 <div className="report-stats">
                   <div className="metric">
                     <small>OPENING FLOAT</small>
-                    <strong>{money(settings.float)}</strong>
+                    <strong>{money(catalog.settings.float)}</strong>
                     <Btn
+                      disabled={!can}
                       onClick={() => {
                         setCashKind("Opening float");
-                        setCashAmount(String(settings.float));
-                        setModal("cashmove");
+                        setAmount("");
+                        setNote("");
+                        setModal("cash");
                       }}
                     >
                       Set opening float
                     </Btn>
                   </div>
                   <div className="metric">
-                    <small>CASH MOVEMENTS</small>
-                    <strong>
-                      {money(
-                        s.cash
-                          .filter((c) => new Date(c.time).toDateString() === today)
-                          .reduce((v, c) => v + c.amount, 0),
-                      )}
-                    </strong>
-                    <span>Pay ins less paid outs</span>
+                    <small>PAY INS LESS PAID OUTS</small>
+                    <strong>{money(register.cash.reduce((n, c) => n + c.amount, 0))}</strong>
+                    <span>Current cash day</span>
                   </div>
                   <div className="metric">
                     <small>BLIND DAY-END CLOSE</small>
                     <strong>Count. Close.</strong>
                     <Btn
                       primary
+                      disabled={!can}
                       onClick={() => {
-                        setCount("");
+                        setAmount("");
                         setModal("close");
                       }}
                     >
-                      Close the day <ArrowRight size={17} />
+                      Close the day
                     </Btn>
                   </div>
                 </div>
-                <div className="heading-actions">
+                <div className="heading-actions cash-actions">
                   <Btn
+                    disabled={!can}
                     onClick={() => {
                       setCashKind("Pay in");
-                      setModal("cashmove");
+                      setAmount("");
+                      setNote("");
+                      setModal("cash");
                     }}
                   >
-                    Cash in / Pay in <Plus size={16} />
+                    Cash in / Pay in
                   </Btn>
                   <Btn
+                    disabled={!can}
                     onClick={() => {
                       setCashKind("Paid out");
-                      setModal("cashmove");
+                      setAmount("");
+                      setNote("");
+                      setModal("cash");
                     }}
                   >
-                    Cash out / Paid out <Minus size={16} />
+                    Cash out / Paid out
                   </Btn>
-                  <Btn onClick={() => void guard("Manual drawer open", () => void drawer())}>
-                    <Wallet size={17} /> Open drawer <kbd>F9</kbd>
+                  <Btn
+                    disabled={!can}
+                    onClick={() =>
+                      send({ ...base, type: "counter", action: "Manual Drawer Open", pin: "" })
+                    }
+                  >
+                    <Wallet size={16} /> Open Drawer (F9)
                   </Btn>
                 </div>
                 <div className="data-card">
                   <h2>Cash ledger</h2>
-                  {s.cash.map((c) => (
-                    <div className="data-row" key={c.time}>
+                  {register.cash.map((c, i) => (
+                    <div className="data-row" key={i}>
                       <div>
                         <b>{c.note}</b>
                         <small>{new Date(c.time).toLocaleString()}</small>
@@ -1504,11 +1338,13 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                       <strong>{money(c.amount)}</strong>
                     </div>
                   ))}
-                  {!s.cash.length && <p className="empty-text">No cash movements recorded.</p>}
+                  {!register.cash.length && (
+                    <p className="empty-text">No cash movements recorded.</p>
+                  )}
                 </div>
                 <div className="data-card">
                   <h2>Z-reports</h2>
-                  {s.closes.map((c) => (
+                  {register.closes.map((c) => (
                     <div className="data-row" key={c.time}>
                       <div>
                         <b>{new Date(c.time).toLocaleDateString()}</b>
@@ -1516,7 +1352,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                           Expected {money(c.expected)} · Counted {money(c.actual)}
                         </small>
                       </div>
-                      <strong className={c.actual !== c.expected ? "low-text" : ""}>
+                      <strong className={c.expected !== c.actual ? "low-text" : ""}>
                         Difference {money(c.actual - c.expected)}
                       </strong>
                     </div>
@@ -1524,37 +1360,237 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                 </div>
               </>
             )}
-            {view === "settings" && (
-              <SettingsPanel
-                state={s}
-                update={update}
-                connected={connected}
-                connect={async (kind) => {
-                  try {
-                    if (kind === "USB") await connectUSB();
-                    else await connectSerial();
-                    setConnected(kind);
-                    toast(kind + " printer connected.");
-                  } catch (e) {
-                    toast(e instanceof Error ? e.message : "Connection failed");
-                  }
-                }}
-                guard={guard}
-                drawer={drawer}
-                onAuth={() => setModal("auth")}
-                toast={toast}
-              />
-            )}
+            {view === "settings" &&
+              (isAdmin ? (
+                <>
+                  <div className="settings-grid">
+                    <div className="data-card">
+                      <h2>Business & tax invoice</h2>
+                      <p className="muted">
+                        Configure your header, GSTIN, FSSAI, footer and receipt width.
+                      </p>
+                      <Btn
+                        onClick={() => {
+                          setSettings(structuredClone(catalog.settings));
+                          setModal("settings");
+                        }}
+                      >
+                        Edit business settings
+                      </Btn>
+                      <p className="warning">
+                        Confirm Maharashtra liquor tax treatment with your accountant. No sample tax
+                        rates are configured.
+                      </p>
+                    </div>
+                    <div className="data-card">
+                      <h2>Hardware & Printer Settings</h2>
+                      <p>GOBBLER GS-406A · 6 bill / 4 coin drawer</p>
+                      <p className="muted">
+                        Connect the RJ11/RJ12 cable to your thermal printer. Desktop Chrome / Edge
+                        supports direct USB and serial connections.
+                      </p>
+                      <div className="heading-actions">
+                        <Btn
+                          onClick={() =>
+                            void connectUSB()
+                              .then(() => {
+                                setConnected("USB");
+                                setNotice("USB printer connected.");
+                              })
+                              .catch((e) => setNotice(e.message))
+                          }
+                        >
+                          Connect USB
+                        </Btn>
+                        <Btn
+                          onClick={() =>
+                            void connectSerial()
+                              .then(() => {
+                                setConnected("Serial");
+                                setNotice("Serial printer connected.");
+                              })
+                              .catch((e) => setNotice(e.message))
+                          }
+                        >
+                          Connect Serial
+                        </Btn>
+                      </div>
+                      <p className="fineprint">
+                        {connected || "No direct printer connected"} · Browser print fallback
+                        available. Browser printing cannot send drawer pulses.
+                      </p>
+                      <Btn
+                        onClick={() =>
+                          send({ ...base, type: "counter", action: "Manual Drawer Open", pin: "" })
+                        }
+                      >
+                        Test drawer
+                      </Btn>
+                      <Btn
+                        onClick={() =>
+                          void rawPrint("Bandobast\nPrinter test\n")
+                            .then(() => setNotice("Print test sent."))
+                            .catch((e) => setNotice(e.message))
+                        }
+                      >
+                        Raw print test
+                      </Btn>
+                      <Btn
+                        onClick={() => {
+                          setSettings(structuredClone(catalog.settings));
+                          setModal("settings");
+                        }}
+                      >
+                        58 / 80 mm · Drawer pin 2 / 5
+                      </Btn>
+                    </div>
+                    <div className="data-card">
+                      <h2>Table settings</h2>
+                      <p>
+                        The floor always has exactly Table 1 through Table 12 and Counter Sale. Only
+                        guest capacity is editable.
+                      </p>
+                      <Btn
+                        onClick={() => {
+                          setTableSeats(String(table?.seats ?? 4));
+                          setModal("tableSettings");
+                        }}
+                      >
+                        Edit {tableName(selected)} seats
+                      </Btn>
+                    </div>
+                    <div className="data-card">
+                      <h2>Cloud records & staff</h2>
+                      <p>
+                        Inventory, orders, sales, settings and logs are protected in Cloud. Legacy
+                        browser data is not imported or deleted.
+                      </p>
+                      <Btn onClick={() => go("admin")}>User & Role Management</Btn>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                locked
+              ))}
+            {view === "admin" &&
+              (isAdmin ? (
+                <>
+                  <div className="data-card">
+                    <h2>User & Role Management</h2>
+                    <p className="fineprint">
+                      Registered users have no till access until assigned a role. Admin can only be
+                      granted to designated email addresses. Counter PINs supplement personal
+                      accounts; privileged actions require account passwords.
+                    </p>
+                    {admins.error && <p className="warning">Admin records could not load.</p>}
+                    {admins.data?.staff.map((s) => (
+                      <div className="data-row" key={s.user_id}>
+                        <div>
+                          <b>{s.display_name}</b>
+                          <small>
+                            {s.email} · {s.confirmed ? "Confirmed" : "Awaiting confirmation"} ·{" "}
+                            {s.role ?? "Unassigned"} · {s.has_pin ? "PIN set" : "No PIN"}
+                          </small>
+                        </div>
+                        <Btn
+                          onClick={() => {
+                            setStaffEdit(s);
+                            setRole(s.role ?? "pending");
+                            setNewPin("");
+                            setPassword("");
+                            setModal("staff");
+                          }}
+                        >
+                          Manage user
+                        </Btn>
+                      </div>
+                    ))}
+                    {!admins.data?.staff.length && (
+                      <p className="empty-text">Registered staff will appear here.</p>
+                    )}
+                  </div>
+                  <div className="data-card">
+                    <h2>
+                      Counter Access Log{" "}
+                      <span className="muted">Immutable · exact server time</span>
+                    </h2>
+                    <Btn disabled={exportBusy} onClick={() => void exportLogs()}>
+                      <Download size={16} /> Export Counter CSV
+                    </Btn>
+                    {admins.data?.logs.map((l) => (
+                      <div className="data-row" key={l.id}>
+                        <ShieldCheck size={18} />
+                        <div>
+                          <b>{l.action}</b>
+                          <small>
+                            {l.user_name} · {l.user_email} · {l.assigned_role}
+                            <br />
+                            {l.created_at} · {l.user_id}
+                          </small>
+                        </div>
+                      </div>
+                    ))}
+                    {!admins.data?.logs.length && (
+                      <p className="empty-text">No counter access events yet.</p>
+                    )}
+                  </div>
+                  <div className="data-card">
+                    <h2>Edits, cancellations & audit trail</h2>
+                    {admins.data?.audit.map((l) => (
+                      <div className="data-row" key={l.id}>
+                        <div>
+                          <b>{l.action}</b>
+                          <small>
+                            {l.user_name} · {l.role} · {l.created_at} · {l.user_id}
+                          </small>
+                        </div>
+                      </div>
+                    ))}
+                    {!admins.data?.audit.length && (
+                      <p className="empty-text">No service activity yet.</p>
+                    )}
+                  </div>
+                  <div className="heading-actions">
+                    <Btn
+                      disabled={adminOffset === 0}
+                      onClick={() => setAdminOffset(Math.max(0, adminOffset - 100))}
+                    >
+                      Previous records
+                    </Btn>
+                    <Btn
+                      disabled={
+                        !admins.data?.logs.length &&
+                        !admins.data?.staff.length &&
+                        !admins.data?.audit.length
+                      }
+                      onClick={() =>
+                        setAdminOffset(
+                          adminOffset +
+                            Math.max(
+                              admins.data?.logs.length ?? 0,
+                              admins.data?.staff.length ?? 0,
+                              admins.data?.audit.length ?? 0,
+                            ),
+                        )
+                      }
+                    >
+                      Next records
+                    </Btn>
+                  </div>
+                </>
+              ) : (
+                locked
+              ))}
           </main>
           <aside className="bill-panel">
             <div className="bill-header">
               <div>
                 <span className="eyebrow">CURRENT ORDER</span>
                 <h2>
-                  {table?.id ?? "Select table"}{" "}
-                  <span className={`mini-status ${table?.status ?? "available"}`}>
+                  {tableName(selected)}{" "}
+                  <span className={"mini-status " + (table?.status ?? "available")}>
                     {table?.status === "printed"
-                      ? "Bill printed"
+                      ? "Printed"
                       : table?.lines.length
                         ? "Running"
                         : "Available"}
@@ -1564,9 +1600,10 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
               <button
                 className="icon-btn"
                 aria-label="Table operations"
+                disabled={!can}
                 onClick={() => setModal("operations")}
               >
-                <SlidersHorizontal size={19} />
+                <SlidersHorizontal size={18} />
               </button>
             </div>
             <div className="bill-meta">
@@ -1575,16 +1612,22 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
               </span>
               <span>
                 <Clock3 size={14} />{" "}
-                {table?.started ? Math.floor((now - table.started) / 60000) : 0} min
+                {table?.started ? Math.max(0, Math.floor((now - table.started) / 60000)) : 0} min
               </span>
-              <span>{table?.section}</span>
+              <span>{selected === "COUNTER" ? "Counter Sale" : "Dine in"}</span>
             </div>
             <div className="bill-order-tools">
-              <button className="text-btn" onClick={() => setModal("guest")}>
-                <Users size={14} />
-                {table?.guest || "Add guest details"} <Plus size={13} />
+              <button
+                className="text-btn"
+                disabled={!can}
+                onClick={() => {
+                  setCustomer(table?.guest ?? "");
+                  setModal("guest");
+                }}
+              >
+                {table?.guest || "Add guest details"} <Plus size={14} />
               </button>
-              <span>#{table?.id.replace("T", "00")}</span>
+              <span>Cloud register</span>
             </div>
             <div className="bill-lines">
               {table?.lines.length ? (
@@ -1597,7 +1640,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                   {table.lines.map((l) => (
                     <div className="bill-line" key={l.id}>
                       <div className="bill-item-name">
-                        <span className={`food-indicator ${l.kind}`} />
+                        <span className={"food-indicator " + l.kind} />
                         <div>
                           <b>{l.name}</b>
                           <small>
@@ -1607,11 +1650,35 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                         </div>
                       </div>
                       <div className="quantity">
-                        <button aria-label={"Decrease " + l.name} onClick={() => changeQty(l, -1)}>
+                        <button
+                          disabled={busy || !can}
+                          aria-label={"Decrease " + l.name}
+                          onClick={() =>
+                            send({
+                              ...base,
+                              type: "quantity",
+                              table: selected,
+                              lineId: l.id,
+                              delta: -1,
+                            })
+                          }
+                        >
                           <Minus size={12} />
                         </button>
                         <span>{l.qty}</span>
-                        <button aria-label={"Increase " + l.name} onClick={() => changeQty(l, 1)}>
+                        <button
+                          disabled={busy || !can}
+                          aria-label={"Increase " + l.name}
+                          onClick={() =>
+                            send({
+                              ...base,
+                              type: "quantity",
+                              table: selected,
+                              lineId: l.id,
+                              delta: 1,
+                            })
+                          }
+                        >
                           <Plus size={12} />
                         </button>
                       </div>
@@ -1626,15 +1693,26 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                 <div className="empty-bill">
                   <UtensilsCrossed size={35} />
                   <h3>A table full of possibilities.</h3>
-                  <p>Add the first item to start an order.</p>
-                  <Btn primary onClick={() => go("menu")}>
+                  <p>
+                    {catalog.items.length
+                      ? "Add the first item to start an order."
+                      : "No menu items yet. Admin can add your real menu."}
+                  </p>
+                  <Btn primary disabled={!can || !catalog.items.length} onClick={() => go("menu")}>
                     <Plus size={17} /> Add items
                   </Btn>
                 </div>
               )}
             </div>
             <div className="bill-footer">
-              <button className="order-note" onClick={() => setModal("ordernote")}>
+              <button
+                className="order-note"
+                disabled={!can}
+                onClick={() => {
+                  setNote("");
+                  setModal("note");
+                }}
+              >
                 <ReceiptText size={16} /> Add order note <Plus size={14} />
               </button>
               <div className="total-row">
@@ -1648,8 +1726,15 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                 <span>{money(bill.tax)}</span>
               </div>
               <div className="total-row">
-                <button className="text-btn" onClick={() => setModal("discount")}>
-                  Discount <Plus size={12} />
+                <button
+                  className="text-btn"
+                  disabled={!can}
+                  onClick={() => {
+                    setAmount("");
+                    setModal("discount");
+                  }}
+                >
+                  Discount <Plus size={13} />
                 </button>
                 <span>{bill.discount ? "-" + money(bill.discount) : "—"}</span>
               </div>
@@ -1661,52 +1746,44 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                 <strong>{money(bill.total)}</strong>
               </div>
               <div className="bill-buttons">
-                <Btn disabled={!table?.lines.length} onClick={() => void sendTickets()}>
-                  <Printer size={17} /> Send KOT / BOT
+                <Btn
+                  disabled={busy || !can || !table?.lines.length}
+                  onClick={() => send({ ...base, type: "send", table: selected })}
+                >
+                  <Printer size={16} /> Send KOT / BOT
                 </Btn>
                 <Btn
-                  disabled={!table?.lines.length}
-                  onClick={() => {
-                    if (table?.status === "printed")
-                      void guard("Reprint tax invoice " + selected, () =>
-                        printTicket("Tax Invoice", table.lines, true),
-                      );
-                    else {
-                      printTicket("Tax Invoice");
-                      setTable({ status: "printed" });
-                    }
-                  }}
+                  disabled={busy || !can || !table?.lines.length}
+                  onClick={() =>
+                    send({
+                      ...base,
+                      type: "print",
+                      table: selected,
+                      kind: "Tax Invoice",
+                      reprint: table?.status === "printed",
+                    })
+                  }
                 >
-                  <ReceiptText size={17} /> Print bill
+                  <ReceiptText size={16} /> Print bill
                 </Btn>
               </div>
               <Btn
                 primary
                 className="settle"
-                disabled={!table?.lines.length}
-                onClick={() => {
-                  setPayment("Cash");
-                  setTender("");
-                  setModal("payment");
-                }}
+                disabled={busy || !can || !table?.lines.length}
+                onClick={() => startPayment()}
               >
                 Settle payment <ArrowRight size={18} />
                 <kbd>F8</kbd>
               </Btn>
               <div className="bill-ops">
-                <button onClick={() => setModal("operations")}>
+                <button disabled={!can} onClick={() => setModal("operations")}>
                   <MoveRight size={14} /> Transfer
                 </button>
-                <button onClick={() => setModal("operations")}>
+                <button disabled={!can} onClick={() => setModal("operations")}>
                   <Merge size={14} /> Merge
                 </button>
-                <button
-                  onClick={() => {
-                    setSplitMode("By item");
-                    setSplitIds([]);
-                    setModal("split");
-                  }}
-                >
+                <button disabled={!can} onClick={() => startPayment(true)}>
                   <Split size={14} /> Split bill
                 </button>
               </div>
@@ -1715,80 +1792,239 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
         </div>
         <footer className="statusbar">
           <span>
-            <span className="live-dot" /> Till 01 <span className="sep">·</span>{" "}
-            {storageError ? "Save failed" : "All changes saved locally"}
+            <span className="live-dot" /> Till 01 ·{" "}
+            {busy ? "Saving to Cloud…" : can ? "Cloud records loaded" : "Sign in required"}
           </span>
-          <span>
-            <Keyboard size={13} /> Touch-friendly. Rush-ready.<span className="sep">·</span>{" "}
-            <b>BANDObast POS</b>
-          </span>
-          <button onClick={() => void guard("Manual drawer open", () => void drawer())}>
-            <Wallet size={14} /> Open drawer <kbd>F9</kbd>
+          <span>Touch-friendly. Rush-ready.</span>
+          <button
+            disabled={!can || busy}
+            onClick={() =>
+              send({ ...base, type: "counter", action: "Manual Drawer Open", pin: "" })
+            }
+          >
+            <Wallet size={14} /> Open Drawer (F9)
           </button>
         </footer>
       </div>
       <div id="receipt" className="receipt" />
       {notice && !modal && (
         <div className="toast" role="status">
-          <CheckCircle2 size={18} />
-          <span>{notice}</span>
+          <Check size={18} />
+          {notice}
           <button onClick={() => setNotice("")} aria-label="Dismiss notification">
             ×
           </button>
         </div>
       )}
-      <Dialog open={!!modal} onOpenChange={(open) => !open && setModal("")}>
+      <Dialog
+        open={!!modal}
+        onOpenChange={(o) => {
+          if (!o) {
+            setModal("");
+            setPassword("");
+            setPin("");
+            setAuthPassword("");
+          }
+        }}
+      >
         <DialogContent className="pos-dialog">
           <DialogTitle>
             {(
               {
+                auth: "Staff sign in",
+                pin: "Counter PIN verification",
+                approval: "Account password approval",
                 variant: item?.name,
                 edit: "Menu & inventory editor",
+                categories: "Categories & tax slabs",
+                settings: "Business & hardware settings",
                 payment: "Settle payment",
-                auth: "Staff sign in",
-                approval: "Manager approval",
+                split: "Split bill",
                 operations: "Table operations",
                 guest: "Guest details",
-                tab: "Open a bar tab",
-                discount: "Apply discount",
-                split: "Split bill",
-                cashmove: cashKind,
+                note: "Order note",
+                discount: "Manual discount",
+                cash: cashKind,
                 close: "Blind day-end close",
+                staff: "User & Role Management",
+                tableSettings: "Table settings",
                 shortcuts: "Keyboard shortcuts",
-                credit: "Collect customer due",
-                ordernote: "Order note",
               } as Record<string, string | undefined>
-            )[modal] ?? "Order"}
+            )[modal] ?? "Register"}
           </DialogTitle>
           <DialogDescription>
-            {modal === "auth"
-              ? "Individual verified accounts. New staff start as cashiers."
+            {modal === "pin"
+              ? "A PIN verifies only the signed-in staff member. The action is logged with exact server time."
               : modal === "approval"
-                ? "An online Manager account must approve this action."
-                : modal === "variant"
-                  ? "Choose a measure and any preparation notes."
-                  : modal === "close"
-                    ? "Count the drawer first. Expected cash is revealed after submission."
-                    : "Bandobast · Till 01"}
+                ? "Admin and Manager privileges require personal account password verification, not a four-digit PIN."
+                : "Bandobast · Protected Cloud register"}
           </DialogDescription>
           {notice && (
             <div className="dialog-notice" role="status">
               {notice}
-              <button onClick={() => setNotice("")} aria-label="Dismiss dialog notification">
+              <button aria-label="Dismiss dialog notification" onClick={() => setNotice("")}>
                 ×
               </button>
             </div>
           )}
+          {modal === "auth" && (
+            <>
+              <form
+                className="form-grid"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setAuthBusy(true);
+                  setNotice("");
+                  try {
+                    if (signup) {
+                      const { error } = await supabase.auth.signUp({
+                        email,
+                        password: authPassword,
+                        options: {
+                          emailRedirectTo: window.location.origin,
+                          data: { display_name: name || "Staff" },
+                        },
+                      });
+                      if (error) throw error;
+                      setNotice(
+                        "Check your email to confirm. New staff need an Admin-assigned role before using the till.",
+                      );
+                    } else {
+                      const { error } = await supabase.auth.signInWithPassword({
+                        email,
+                        password: authPassword,
+                      });
+                      if (error) throw error;
+                      setSigned(true);
+                      setModal("");
+                      invalidate();
+                    }
+                    setAuthPassword("");
+                  } catch (e) {
+                    setNotice(e instanceof Error ? e.message : "Sign in failed.");
+                  } finally {
+                    setAuthBusy(false);
+                  }
+                }}
+              >
+                {signup && <Field label="Display name" value={name} onChange={setName} />}
+                <Field label="Email" value={email} onChange={setEmail} type="email" />
+                <Field
+                  label="Account password"
+                  value={authPassword}
+                  onChange={setAuthPassword}
+                  type="password"
+                />
+                <button className="btn primary" disabled={authBusy}>
+                  {authBusy ? "Please wait…" : signup ? "Create account" : "Sign in"}
+                </button>
+              </form>
+              <button className="text-btn" onClick={() => setSignup(!signup)}>
+                {signup ? "Already registered? Sign in" : "New staff? Create an account"}
+              </button>
+              {signed && (
+                <Btn
+                  onClick={async () => {
+                    await qc.cancelQueries();
+                    qc.clear();
+                    await supabase.auth.signOut();
+                    setSigned(false);
+                    setModal("");
+                  }}
+                >
+                  <LogOut size={16} /> Sign out
+                </Btn>
+              )}
+              <p className="fineprint">
+                Only designated owner emails receive Admin access after email confirmation. Other
+                registered accounts start unassigned.
+              </p>
+            </>
+          )}
+          {(modal === "pin" || modal === "approval") && (
+            <>
+              <div className="approval-box">
+                <ShieldCheck size={30} />
+                <b>{pending?.type === "counter" ? pending.action : "Approve " + pending?.type}</b>
+                <span>
+                  {actor?.name} · {actor?.isAdmin ? "Admin" : actor?.role}
+                </span>
+              </div>
+              {modal === "pin" ? (
+                <>
+                  <Field
+                    label="Your 4-digit Counter PIN"
+                    value={pin}
+                    onChange={(v) => setPin(v.replace(/\D/g, "").slice(0, 4))}
+                    type="password"
+                  />
+                  <div className="keypad">
+                    {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "⌫"].map((k) => (
+                      <button
+                        key={k}
+                        onClick={() =>
+                          setPin(
+                            k === "Clear"
+                              ? ""
+                              : k === "⌫"
+                                ? pin.slice(0, -1)
+                                : (pin + k).slice(0, 4),
+                          )
+                        }
+                      >
+                        {k}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <Field
+                  label="Your account password (12+ characters)"
+                  value={password}
+                  onChange={setPassword}
+                  type="password"
+                />
+              )}
+              <Btn
+                primary
+                disabled={busy || (modal === "pin" ? pin.length !== 4 : password.length < 12)}
+                onClick={() => {
+                  if (pending)
+                    mutation.mutate({
+                      ...pending,
+                      ...(pending.type === "counter" ? { pin } : {}),
+                      ...(modal === "approval" ? { password } : {}),
+                    });
+                }}
+              >
+                Verify & record action
+              </Btn>
+              {pending?.type === "counter" && pending.action === "Opened Counter" && (
+                <p className="fineprint">After opening, select Counter Sale to begin billing.</p>
+              )}
+            </>
+          )}
           {modal === "variant" && item && (
             <>
               <div className="variant-options">
-                {item.variants.map((v) => (
-                  <button key={v.label} onClick={() => add(item, v)}>
+                {item.variants.map((v, i) => (
+                  <button
+                    key={i}
+                    disabled={busy}
+                    onClick={() =>
+                      send({
+                        ...base,
+                        type: "add",
+                        table: selected,
+                        itemId: item.id,
+                        variant: i,
+                        note,
+                      })
+                    }
+                  >
                     <b>{v.label}</b>
-                    <span>
-                      {money(rate(v.price, table?.section ?? "AC Dining", settings, new Date()))}
-                    </span>
-                    <Plus size={17} />
+                    <span>{money(v.price)}</span>
+                    <Plus size={16} />
                   </button>
                 ))}
               </div>
@@ -1800,10 +2036,11 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                     onClick={() =>
                       setNote(
                         note.includes(m)
-                          ? note.replace(m, "").replace(/^, |, $/g, "")
-                          : note
-                            ? note + ", " + m
-                            : m,
+                          ? note
+                              .split(", ")
+                              .filter((n) => n !== m)
+                              .join(", ")
+                          : [note, m].filter(Boolean).join(", "),
                       )
                     }
                   >
@@ -1812,62 +2049,181 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                 ))}
               </div>
               <Field label="Kitchen / bar note" value={note} onChange={setNote} />
-              {item.tax === 0 && (
-                <p className="warning">
-                  Liquor tax is not configured. Confirm Maharashtra rates in Inventory before live
-                  billing.
-                </p>
-              )}
             </>
           )}
           {modal === "edit" && item && (
             <ItemEditor
-              items={s.items}
               item={item}
               setItem={setItem}
-              save={() => {
-                if (
-                  !item.name.trim() ||
-                  !item.category.trim() ||
-                  item.price < 0 ||
-                  item.tax < 0 ||
-                  item.stock < 0 ||
-                  item.variants.some((v) => v.price < 0) ||
-                  !item.variants.length ||
-                  item.recipe.some((r) => !r.id || r.amount < 0)
-                ) {
-                  toast("Check name, category, positive prices and stock.");
-                  return;
-                }
-                void guard("Save menu item " + item.name, () => {
-                  update((x) =>
-                    audit(
-                      {
-                        ...x,
-                        items: x.items.some((i) => i.id === item.id)
-                          ? x.items.map((i) => (i.id === item.id ? item : i))
-                          : [...x.items, item],
-                      },
-                      "Updated menu: " + item.name,
-                    ),
-                  );
-                });
-              }}
-              remove={() =>
-                void guard("Delete menu item " + item.name, () => {
-                  if (s.tables.some((t) => t.lines.some((l) => l.itemId === item.id))) {
-                    toast("Item belongs to an open order. Settle that order before deleting.");
-                    return;
-                  }
-                  update((x) =>
-                    audit(
-                      { ...x, items: x.items.filter((i) => i.id !== item.id) },
-                      "Deleted " + item.name,
-                    ),
-                  );
-                })
-              }
+              categories={catalog.categories}
+              slabs={catalog.taxSlabs}
+              items={catalog.items}
+              save={() => send({ ...base, type: "saveItem", item })}
+              remove={() => send({ ...base, type: "deleteItem", id: item.id })}
+              busy={busy}
             />
+          )}
+          {modal === "categories" && isAdmin && (
+            <>
+              <h3>Categories</h3>
+              <Field label="New category name" value={catName} onChange={setCatName} />
+              <Btn
+                primary
+                disabled={busy || !catName.trim()}
+                onClick={() => send({ ...base, type: "category", name: catName, remove: false })}
+              >
+                Add category
+              </Btn>
+              {catalog.categories.map((c) => (
+                <div className="data-row" key={c}>
+                  <b>{c}</b>
+                  <Btn onClick={() => send({ ...base, type: "category", name: c, remove: true })}>
+                    Delete category
+                  </Btn>
+                </div>
+              ))}
+              <h3>Tax slabs</h3>
+              <Field
+                label="Tax slab name"
+                value={tax.name}
+                onChange={(v) => setTax({ ...tax, name: v })}
+              />
+              <Choice
+                label="Tax type"
+                value={tax.kind}
+                onChange={(v) => setTax({ ...tax, kind: v as TaxSlab["kind"] })}
+                options={["GST", "VAT", "Exempt"].map((v) => ({ value: v, label: v }))}
+              />
+              <Field
+                label="Tax percentage"
+                value={tax.rate}
+                onChange={(v) => setTax({ ...tax, rate: Number(v) })}
+                type="number"
+              />
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={tax.inclusive}
+                  onChange={(e) => setTax({ ...tax, inclusive: e.target.checked })}
+                />
+                Tax-inclusive price
+              </label>
+              <Btn
+                primary
+                disabled={busy || !tax.name.trim()}
+                onClick={() =>
+                  send({
+                    ...base,
+                    type: "tax",
+                    slab: { ...tax, id: tax.id || crypto.randomUUID() },
+                    remove: false,
+                  })
+                }
+              >
+                Save tax slab
+              </Btn>
+              {catalog.taxSlabs.map((t) => (
+                <div className="data-row" key={t.id}>
+                  <div>
+                    <b>{t.name}</b>
+                    <small>
+                      {t.kind} · {t.rate}% {t.inclusive ? "inclusive" : ""}
+                    </small>
+                  </div>
+                  <Btn onClick={() => send({ ...base, type: "tax", slab: t, remove: true })}>
+                    Delete tax slab
+                  </Btn>
+                </div>
+              ))}
+            </>
+          )}
+          {modal === "settings" && settings && isAdmin && (
+            <>
+              <Field
+                label="Business name"
+                value={settings.name}
+                onChange={(v) => setSettings({ ...settings, name: v })}
+              />
+              <Field
+                label="Invoice header"
+                value={settings.header ?? ""}
+                onChange={(v) => setSettings({ ...settings, header: v })}
+              />
+              <div className="form-two">
+                <Field
+                  label="GSTIN"
+                  value={settings.gstin}
+                  onChange={(v) => setSettings({ ...settings, gstin: v })}
+                />
+                <Field
+                  label="FSSAI number"
+                  value={settings.fssai}
+                  onChange={(v) => setSettings({ ...settings, fssai: v })}
+                />
+              </div>
+              <Field
+                label="Receipt footer"
+                value={settings.footer}
+                onChange={(v) => setSettings({ ...settings, footer: v })}
+              />
+              <div className="modifier-options">
+                {["58", "80"].map((w) => (
+                  <button
+                    key={w}
+                    className={settings.width === w ? "active" : ""}
+                    onClick={() => setSettings({ ...settings, width: w })}
+                  >
+                    {w} mm
+                  </button>
+                ))}
+                {[0, 1].map((p) => (
+                  <button
+                    key={p}
+                    className={settings.drawerPin === p ? "active" : ""}
+                    onClick={() => setSettings({ ...settings, drawerPin: p })}
+                  >
+                    Drawer pin {p === 0 ? "2" : "5"}
+                  </button>
+                ))}
+              </div>
+              <div className="form-two">
+                <Field
+                  label="Happy hour start"
+                  value={settings.happyStart}
+                  onChange={(v) => setSettings({ ...settings, happyStart: v })}
+                  type="time"
+                />
+                <Field
+                  label="Happy hour end"
+                  value={settings.happyEnd}
+                  onChange={(v) => setSettings({ ...settings, happyEnd: v })}
+                  type="time"
+                />
+              </div>
+              <Field
+                label="Happy hour discount %"
+                value={settings.happyDiscount}
+                onChange={(v) => setSettings({ ...settings, happyDiscount: Number(v) })}
+                type="number"
+              />
+              <Btn
+                primary
+                disabled={busy}
+                onClick={() =>
+                  send({
+                    ...base,
+                    type: "settings",
+                    settings: {
+                      ...settings,
+                      width: settings.width === "58" ? "58" : "80",
+                      pinHash: "",
+                    },
+                  })
+                }
+              >
+                Save settings
+              </Btn>
+            </>
           )}
           {(modal === "payment" || modal === "split") && (
             <>
@@ -1877,74 +2233,55 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                     {["By item", "Equally", "Food vs liquor"].map((m) => (
                       <button
                         key={m}
-                        className={splitMode === m ? "active" : ""}
-                        onClick={() => setSplitMode(m)}
+                        className={mode === m ? "active" : ""}
+                        onClick={() => setMode(m)}
                       >
                         {m}
                       </button>
                     ))}
                   </div>
-                  {splitMode === "By item" &&
+                  {mode === "By item" &&
                     table?.lines.map((l) => (
                       <label className="checkbox-row" key={l.id}>
                         <input
                           type="checkbox"
-                          checked={splitIds.includes(l.id)}
+                          checked={ids.includes(l.id)}
                           onChange={(e) =>
-                            setSplitIds(
-                              e.target.checked
-                                ? [...splitIds, l.id]
-                                : splitIds.filter((x) => x !== l.id),
+                            setIds(
+                              e.target.checked ? [...ids, l.id] : ids.filter((id) => id !== l.id),
                             )
                           }
                         />
-                        {l.name} · {l.qty} <b>{money(l.price * l.qty)}</b>
+                        {l.name} <b>{money(l.price * l.qty)}</b>
                       </label>
                     ))}
-                  {splitMode === "Equally" && (
-                    <p className="warning">
-                      Two equal shares: collect {money(bill.total / 2)} now. The remaining half
-                      stays open for a second invoice.
+                  {mode === "Equally" && (
+                    <p className="fineprint">
+                      Collect one of two equal shares. The remainder stays open for a second
+                      invoice.
                     </p>
                   )}
-                  {splitMode === "Food vs liquor" && (
-                    <p className="warning">
-                      Settle food first; liquor stays on this table for a separate invoice.
+                  {mode === "Food vs liquor" && (
+                    <p className="fineprint">
+                      Collect food first. Liquor remains on a separate open bill.
                     </p>
                   )}
                 </>
               )}
               <div className="payment-total">
                 <small>AMOUNT TO COLLECT</small>
-                <strong>
-                  {money(
-                    totals(
-                      modal === "split" ? payLines : (table?.lines ?? []),
-                      table?.discount ?? 0,
-                    ).total,
-                  )}
-                </strong>
+                <strong>{money(collectTotal)}</strong>
               </div>
               <div className="payment-methods">
-                {[
-                  ["Cash", Banknote],
-                  ["UPI", Smartphone],
-                  ["Card", CreditCard],
-                  ["Split", Split],
-                  ["Credit", BookOpen],
-                ].map(([method, Icon]) => {
-                  const I = Icon as typeof Banknote;
-                  return (
-                    <button
-                      key={String(method)}
-                      className={payment === method ? "active" : ""}
-                      onClick={() => setPayment(String(method))}
-                    >
-                      <I size={20} />
-                      {String(method)}
-                    </button>
-                  );
-                })}
+                {["Cash", "UPI", "Card", "Split", "Credit"].map((p) => (
+                  <button
+                    key={p}
+                    className={payment === p ? "active" : ""}
+                    onClick={() => setPayment(p)}
+                  >
+                    {p}
+                  </button>
+                ))}
               </div>
               {payment === "Cash" && (
                 <>
@@ -1960,20 +2297,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                         + ₹{n}
                       </button>
                     ))}
-                    <button
-                      onClick={() =>
-                        setTender(
-                          String(
-                            totals(
-                              modal === "split" ? payLines : (table?.lines ?? []),
-                              table?.discount ?? 0,
-                            ).total,
-                          ),
-                        )
-                      }
-                    >
-                      Exact
-                    </button>
+                    <button onClick={() => setTender(String(collectTotal))}>Exact</button>
                   </div>
                   <div className="keypad">
                     {["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"].map((k) => (
@@ -1987,18 +2311,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                   </div>
                   <div className="total-row">
                     <b>Change</b>
-                    <strong>
-                      {money(
-                        Math.max(
-                          0,
-                          Number(tender) -
-                            totals(
-                              modal === "split" ? payLines : (table?.lines ?? []),
-                              table?.discount ?? 0,
-                            ).total,
-                        ),
-                      )}
-                    </strong>
+                    <strong>{money(Math.max(0, Number(tender) - collectTotal))}</strong>
                   </div>
                 </>
               )}
@@ -2017,101 +2330,19 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                   onChange={setCustomer}
                 />
               )}
-              <Btn
-                primary
-                disabled={busy || !table?.lines.length || (modal === "split" && !payLines.length)}
-                onClick={() =>
-                  settle(modal === "split" ? payLines : table?.lines, modal === "split")
-                }
-              >
-                <Check size={18} /> Confirm {payment} payment
+              <Btn primary disabled={busy || !paymentLines.length} onClick={settle}>
+                Confirm {payment} payment
               </Btn>
               <p className="fineprint">
-                UPI and Card record a payment received externally. No payment is charged here.
+                UPI and Card record money received externally. This app does not charge a card or
+                collect UPI automatically. Cash requires you to open Counter Sale first.
               </p>
-            </>
-          )}
-          {modal === "auth" && (
-            <>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  setBusy(true);
-                  try {
-                    if (signup) {
-                      const { error } = await supabase.auth.signUp({
-                        email,
-                        password,
-                        options: {
-                          emailRedirectTo: window.location.origin,
-                          data: { display_name: displayName || "Staff" },
-                        },
-                      });
-                      if (error) throw error;
-                      toast("Check your email to confirm your staff account, then sign in.");
-                    } else {
-                      const { error } = await supabase.auth.signInWithPassword({ email, password });
-                      if (error) throw error;
-                      await refreshStaff();
-                      setModal("");
-                      toast("Staff signed in.");
-                    }
-                    setPassword("");
-                  } catch (e) {
-                    toast(e instanceof Error ? e.message : "Sign in failed");
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-                className="form-grid"
-              >
-                {signup && (
-                  <Field label="Staff display name" value={displayName} onChange={setDisplayName} />
-                )}
-                <Field label="Email" value={email} onChange={setEmail} type="email" />
-                <Field label="Password" value={password} onChange={setPassword} type="password" />
-                <button className="btn primary" disabled={busy}>
-                  {busy ? "Please wait…" : signup ? "Create staff account" : "Sign in"}
-                </button>
-              </form>
-              <button className="text-btn" onClick={() => setSignup(!signup)}>
-                {signup ? "Already have an account? Sign in" : "New staff? Create an account"}
-              </button>
-              {staff.id && (
-                <Btn
-                  onClick={() => {
-                    void supabase.auth.signOut();
-                    setModal("");
-                  }}
-                >
-                  <LogOut size={16} /> Sign out
-                </Btn>
-              )}
-              <p className="warning">
-                Manager/Owner access is granted only to your confirmed owner account. Till-local
-                data can still be altered by someone with device access.
-              </p>
-            </>
-          )}
-          {modal === "approval" && (
-            <>
-              <div className="approval-box">
-                <ShieldCheck size={32} />
-                <b>{approval?.action}</b>
-                <span>
-                  Signed in as {staff.name} · {staff.role}
-                </span>
-              </div>
-              <Btn primary disabled={busy} onClick={() => void approve()}>
-                {busy ? "Verifying…" : "Verify & approve online"}
-              </Btn>
-              <Btn onClick={() => setModal("auth")}>Sign in as a manager</Btn>
             </>
           )}
           {modal === "operations" && (
             <>
               <div className="operation-targets">
-                {s.tables
+                {register.tables
                   .filter((t) => t.id !== selected)
                   .map((t) => (
                     <button
@@ -2119,156 +2350,71 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
                       className={target === t.id ? "active" : ""}
                       onClick={() => setTarget(t.id)}
                     >
-                      {t.id}
+                      {tableName(t.id)}
                       <small>{t.status}</small>
                     </button>
                   ))}
               </div>
               <div className="heading-actions">
                 <Btn
-                  disabled={!target || !table}
-                  onClick={() => {
-                    const dest = s.tables.find((t) => t.id === target);
-                    if (!dest || !table) return;
-                    if (dest.lines.length || dest.status === "reserved") {
-                      toast("Transfer requires an available table.");
-                      return;
-                    }
-                    update((x) =>
-                      audit(
-                        {
-                          ...x,
-                          tables: x.tables.map((t) =>
-                            t.id === dest.id
-                              ? {
-                                  ...t,
-                                  lines: table.lines,
-                                  status: table.status,
-                                  started: table.started,
-                                  guest: table.guest,
-                                  discount: table.discount,
-                                }
-                              : t.id === selected
-                                ? {
-                                    ...t,
-                                    lines: [],
-                                    status: "available",
-                                    started: 0,
-                                    guest: "",
-                                    discount: 0,
-                                  }
-                                : t,
-                          ),
-                        },
-                        `Transferred ${selected} to ${target}`,
-                      ),
-                    );
-                    setSelected(target);
-                    setModal("");
-                  }}
+                  disabled={busy || !target}
+                  onClick={() =>
+                    send({ ...base, type: "transfer", table: selected, target, merge: false })
+                  }
                 >
-                  Transfer <MoveRight size={17} />
+                  Transfer
                 </Btn>
                 <Btn
-                  disabled={!target || !table}
+                  disabled={busy || !target}
                   onClick={() =>
-                    void guard(`Merge ${selected} into ${target}`, () => {
-                      const dest = s.tables.find((t) => t.id === target);
-                      if (!dest || !table) return;
-                      if (dest.discount !== table.discount) {
-                        toast("Match discount percentages before merging.");
-                        return;
-                      }
-                      update((x) =>
-                        audit(
-                          {
-                            ...x,
-                            tables: x.tables.map((t) =>
-                              t.id === target
-                                ? {
-                                    ...t,
-                                    lines: [...t.lines, ...table.lines],
-                                    status: "running",
-                                    started: t.started || table.started,
-                                  }
-                                : t.id === selected
-                                  ? { ...t, lines: [], status: "available", started: 0 }
-                                  : t,
-                            ),
-                          },
-                          `Merged ${selected} into ${target}`,
-                        ),
-                      );
-                      setSelected(target);
-                    })
+                    send({ ...base, type: "transfer", table: selected, target, merge: true })
                   }
                 >
-                  Merge <Merge size={17} />
+                  Merge with approval
                 </Btn>
               </div>
-              <Btn
-                onClick={() => {
-                  if (table?.lines.length) {
-                    toast("Only empty tables can be reserved.");
-                    return;
-                  }
-                  setTable({ status: table?.status === "reserved" ? "available" : "reserved" });
-                  setModal("");
-                }}
-              >
-                Toggle reservation
-              </Btn>
               <div className="heading-actions">
-                {["KOT", "BOT"].map((k) => (
+                {["KOT", "BOT", "Tax Invoice"].map((k) => (
                   <Btn
                     key={k}
+                    disabled={busy || !table?.lines.length}
                     onClick={() =>
-                      void guard("Reprint " + k, () => printTicket(k, table?.lines, true))
+                      send({
+                        ...base,
+                        type: "print",
+                        table: selected,
+                        kind: k as "KOT" | "BOT" | "Tax Invoice",
+                        reprint: true,
+                      })
                     }
                   >
-                    <Printer size={15} /> Reprint {k}
+                    Reprint {k}
                   </Btn>
                 ))}
               </div>
             </>
           )}
-          {(modal === "guest" || modal === "tab") && (
+          {(modal === "guest" || modal === "note") && (
             <>
-              <Field label="Guest name / tab name" value={customer} onChange={setCustomer} />
+              <Field
+                label={modal === "guest" ? "Guest name" : "Order preparation note"}
+                value={modal === "guest" ? customer : note}
+                onChange={modal === "guest" ? setCustomer : setNote}
+              />
               <Btn
                 primary
-                onClick={() => {
-                  if (!customer.trim()) {
-                    toast("Enter a guest name.");
-                    return;
-                  }
-                  if (modal === "guest") setTable({ guest: customer });
-                  else {
-                    const id = "TAB" + (s.tables.filter((t) => t.id.startsWith("TAB")).length + 1);
-                    update((x) => ({
-                      ...x,
-                      tables: [
-                        ...x.tables,
-                        {
-                          id,
-                          section: "Bar & Lounge",
-                          seats: 1,
-                          status: "running",
-                          started: Date.now(),
-                          lines: [],
-                          guest: customer,
-                          discount: 0,
-                        },
-                      ],
-                    }));
-                    setSelected(id);
-                    go("menu");
-                  }
-                  setCustomer("");
-                  setModal("");
-                }}
+                disabled={busy}
+                onClick={() =>
+                  send({
+                    ...base,
+                    type: "note",
+                    table: selected,
+                    note: modal === "guest" ? customer : note,
+                    guest: modal === "guest",
+                  })
+                }
               >
-                Save guest
+                Save details
               </Btn>
             </>
           )}
@@ -2276,174 +2422,143 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
             <>
               <Field
                 label="Discount percentage (0–100)"
-                value={part}
-                onChange={setPart}
+                value={amount}
+                onChange={setAmount}
                 type="number"
               />
               <Btn
                 primary
-                onClick={() => {
-                  if (Number(part) < 0 || Number(part) > 100) {
-                    toast("Discount must be 0–100%.");
-                    return;
-                  }
-                  void guard("Manual discount " + part + "%", () =>
-                    update((x) =>
-                      audit(
-                        {
-                          ...x,
-                          tables: x.tables.map((t) =>
-                            t.id === selected ? { ...t, discount: Number(part) } : t,
-                          ),
-                        },
-                        "Discount " + part + "% on " + selected,
-                      ),
-                    ),
-                  );
-                }}
+                disabled={busy}
+                onClick={() =>
+                  send({ ...base, type: "discount", table: selected, amount: Number(amount) })
+                }
               >
-                Request manager approval
+                Request account approval
               </Btn>
             </>
           )}
-          {modal === "ordernote" && (
+          {modal === "cash" && (
             <>
-              <Field label="Order preparation note" value={note} onChange={setNote} />
-              <Btn
-                primary
-                onClick={() => {
-                  setTable({ lines: table?.lines.map((l) => ({ ...l, note })) ?? [] });
-                  setNote("");
-                  setModal("");
-                }}
-              >
-                Save note on all items
-              </Btn>
-            </>
-          )}
-          {modal === "cashmove" && (
-            <>
-              <Field label="Amount" value={cashAmount} onChange={setCashAmount} type="number" />
+              <Field label="Amount" value={amount} onChange={setAmount} type="number" />
               <Field label="Reason / vendor" value={note} onChange={setNote} />
               <Btn
                 primary
-                onClick={() => {
-                  if (!(Number(cashAmount) >= 0) || !note.trim()) {
-                    toast("Enter a positive amount and reason.");
-                    return;
-                  }
-                  void guard(cashKind + " " + cashAmount, () => {
-                    update((x) =>
-                      audit(
-                        cashKind === "Opening float"
-                          ? { ...x, settings: { ...x.settings, float: Number(cashAmount) } }
-                          : {
-                              ...x,
-                              cash: [
-                                {
-                                  time: Date.now(),
-                                  amount: Number(cashAmount) * (cashKind === "Paid out" ? -1 : 1),
-                                  note,
-                                },
-                                ...x.cash,
-                              ],
-                            },
-                        cashKind + " · " + note,
-                      ),
-                    );
-                    setNote("");
-                    setCashAmount("");
-                  });
-                }}
+                disabled={busy}
+                onClick={() =>
+                  send({ ...base, type: "cash", amount: Number(amount), kind: cashKind, note })
+                }
               >
-                Save with manager approval
+                Save with approval
               </Btn>
             </>
           )}
           {modal === "close" && (
             <>
+              <p className="fineprint">
+                Count the physical 6-bill / 4-coin drawer. Expected cash is revealed only after
+                submitting your count.
+              </p>
               <Field
-                label="Actual counted cash (6 bill / 4 coin drawer)"
-                value={count}
-                onChange={setCount}
+                label="Actual counted cash"
+                value={amount}
+                onChange={setAmount}
                 type="number"
               />
               <Btn
                 primary
-                onClick={() => {
-                  if (count === "" || Number(count) < 0) {
-                    toast("Enter counted cash.");
-                    return;
-                  }
-                  void guard("Day-end close", () => {
-                    update((x) =>
-                      audit(
-                        {
-                          ...x,
-                          closes: [
-                            { time: Date.now(), expected, actual: Number(count) },
-                            ...x.closes,
-                          ],
-                        },
-                        "Blind Z-report closed",
-                      ),
-                    );
-                    toast(
-                      `Expected ${money(expected)} · Counted ${money(Number(count))} · Difference ${money(Number(count) - expected)}`,
-                    );
-                  });
-                }}
+                disabled={busy || amount === ""}
+                onClick={() => send({ ...base, type: "close", actual: Number(amount) })}
               >
                 Submit blind count
               </Btn>
             </>
           )}
-          {modal === "credit" && (
+          {modal === "staff" && staffEdit && (
             <>
-              <p>Record an externally received payment against this customer’s due.</p>
+              <p>
+                {staffEdit.display_name} · {staffEdit.email}
+              </p>
+              <Choice
+                label="Assigned role"
+                value={role}
+                onChange={setRole}
+                options={["pending", "cashier", "captain", "manager", "admin"].map((v) => ({
+                  value: v,
+                  label:
+                    v === "pending"
+                      ? "Revoke till access"
+                      : v === "captain"
+                        ? "Waiter / Captain"
+                        : v.slice(0, 1).toUpperCase() + v.slice(1),
+                }))}
+              />
+              <Field
+                label="Set / reset 4-digit Counter PIN (optional)"
+                value={newPin}
+                onChange={(v) => setNewPin(v.replace(/\D/g, "").slice(0, 4))}
+                type="password"
+              />
+              <Field
+                label="Your Admin account password (12+ characters)"
+                value={password}
+                onChange={setPassword}
+                type="password"
+              />
               <Btn
                 primary
-                onClick={() => {
-                  update((x) =>
-                    audit(
-                      {
-                        ...x,
-                        sales: x.sales.map((z) =>
-                          z.id === target
-                            ? {
-                                ...z,
-                                payments: z.payments.map((p) =>
-                                  p.method === "Credit" ? { ...p, method: "UPI" } : p,
-                                ),
-                              }
-                            : z,
-                        ),
-                      },
-                      "Collected Khata " + target,
-                    ),
-                  );
-                  setModal("");
-                }}
+                disabled={busy || password.length < 12 || (!!newPin && newPin.length !== 4)}
+                onClick={() =>
+                  staffMutation.mutate({
+                    data: {
+                      userId: staffEdit.user_id,
+                      role: role as "admin" | "manager" | "cashier" | "captain" | "pending",
+                      password,
+                      ...(newPin ? { pin: newPin } : {}),
+                    },
+                  })
+                }
               >
-                Mark received via UPI
+                Save staff access
+              </Btn>
+            </>
+          )}
+          {modal === "tableSettings" && (
+            <>
+              <p>{tableName(selected)} · Fixed floor position</p>
+              <Field
+                label="Guest capacity"
+                value={tableSeats}
+                onChange={setTableSeats}
+                type="number"
+              />
+              <Btn
+                primary
+                disabled={busy}
+                onClick={() =>
+                  send({
+                    ...base,
+                    type: "tableSettings",
+                    table: selected,
+                    seats: Number(tableSeats),
+                  })
+                }
+              >
+                Save table capacity
               </Btn>
             </>
           )}
           {modal === "shortcuts" && (
             <div className="shortcut-list">
               <div>
-                <kbd>F9</kbd> Open drawer (online manager approval)
+                <kbd>F2</kbd> Start an available table order
               </div>
               <div>
-                <kbd>Esc</kbd> Close dialog
+                <kbd>F8</kbd> Settle the current bill
+              </div>
+              <div>
+                <kbd>F9</kbd> Verify & log drawer access
               </div>
               <div>Double-tap a table to open its menu.</div>
-              <div>
-                <kbd>F2</kbd> New table order
-              </div>
-              <div>
-                <kbd>F8</kbd> Settle current payment
-              </div>
             </div>
           )}
         </DialogContent>
@@ -2452,45 +2567,57 @@ export function POSConsole({ view, onView }: { view: string; onView: (s: string)
   );
 }
 function ItemEditor({
-  items,
   item,
   setItem,
+  categories,
+  slabs,
+  items,
   save,
   remove,
+  busy,
 }: {
-  items: Item[];
   item: Item;
   setItem: (i: Item) => void;
+  categories: string[];
+  slabs: TaxSlab[];
+  items: Item[];
   save: () => void;
   remove: () => void;
+  busy: boolean;
 }) {
   const change = (p: Partial<Item>) => setItem({ ...item, ...p });
   return (
     <div className="form-grid">
-      <Field label="Item name" value={item.name} onChange={(name) => change({ name })} />
-      <div className="form-two">
-        <Field
-          label="Category (editable)"
-          value={item.category}
-          onChange={(category) => change({ category })}
-        />
-        <Field
-          label="Stock unit (ml, bottle, plate)"
-          value={item.unit}
-          onChange={(unit) => change({ unit })}
-        />
-      </div>
+      <Field label="Item name" value={item.name} onChange={(v) => change({ name: v })} />
+      <Choice
+        label="Category"
+        value={item.category}
+        onChange={(v) => change({ category: v })}
+        options={categories.map((c) => ({ value: c, label: c }))}
+      />
+      {!categories.length && (
+        <p className="warning">Create a category before saving your first item.</p>
+      )}
       <div className="modifier-options">
-        {(["food", "drink"] as const).map((kind) => (
+        {(["food", "drink"] as const).map((k) => (
           <button
-            key={kind}
-            className={item.kind === kind ? "active" : ""}
-            onClick={() => change({ kind })}
+            key={k}
+            className={item.kind === k ? "active" : ""}
+            onClick={() => change({ kind: k })}
           >
-            {kind === "food" ? "Food → KOT" : "Drink → BOT"}
+            {k === "food" ? "Food → KOT" : "Drink → BOT"}
           </button>
         ))}
       </div>
+      <Choice
+        label="Stock unit"
+        value={item.unit}
+        onChange={(v) => change({ unit: v })}
+        options={["ml", "bottle", "can", "plate", "piece", "glass"].map((v) => ({
+          value: v,
+          label: v,
+        }))}
+      />
       <div className="form-two">
         <Field
           label="Base selling rate"
@@ -2499,15 +2626,9 @@ function ItemEditor({
           type="number"
         />
         <Field
-          label="Tax percentage"
-          value={item.tax}
-          onChange={(v) => change({ tax: Number(v) })}
-          type="number"
-        />
-        <Field
           label="Current stock"
           value={item.stock}
-          onChange={(v) => change({ stock: Number(v) })}
+          onChange={(v) => change({ stock: Number(v), opening: Number(v) })}
           type="number"
         />
         <Field
@@ -2516,45 +2637,84 @@ function ItemEditor({
           onChange={(v) => change({ low: Number(v) })}
           type="number"
         />
+        <Field
+          label="Tax percentage"
+          value={item.tax}
+          onChange={(v) => change({ tax: Number(v) })}
+          type="number"
+        />
       </div>
+      <Choice
+        label="Tax treatment"
+        value={item.taxKind ?? "GST"}
+        onChange={(v) => change({ taxKind: v, ...(v === "Exempt" ? { tax: 0 } : {}) })}
+        options={["GST", "VAT", "Exempt"].map((v) => ({ value: v, label: v }))}
+      />
       <label className="checkbox-row">
         <input
           type="checkbox"
           checked={item.inclusive}
           onChange={(e) => change({ inclusive: e.target.checked })}
         />
-        Tax included in selling rate
+        Price includes tax
       </label>
-      <div className="modifier-options">
-        {["GST", "VAT", "Exempt"].map((taxKind) => (
-          <button
-            key={taxKind}
-            className={
-              (item.taxKind ?? (item.kind === "food" ? "GST" : "VAT")) === taxKind ? "active" : ""
-            }
-            onClick={() => change({ taxKind, ...(taxKind === "Exempt" ? { tax: 0 } : {}) })}
-          >
-            {taxKind}
-          </button>
-        ))}
+      {slabs.length > 0 && (
+        <div className="modifier-options">
+          {slabs.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => change({ tax: s.rate, taxKind: s.kind, inclusive: s.inclusive })}
+            >
+              Use {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <h3>Measures & selling rates</h3>
+      <div className="heading-actions">
+        <Btn
+          onClick={() =>
+            change({
+              unit: "ml",
+              variants: [30, 60, 90, 180, 375, 750].map((ml) => ({
+                label: ml + " ml",
+                price: 0,
+                ml,
+              })),
+            })
+          }
+        >
+          Add bar measures
+        </Btn>
+        <Btn
+          onClick={() =>
+            change({
+              variants: [
+                { label: "Half", price: 0, ml: 0 },
+                { label: "Full", price: 0, ml: 0 },
+              ],
+            })
+          }
+        >
+          Half / Full
+        </Btn>
       </div>
-      <h3>Variant rates</h3>
-      {item.variants.map((v, idx) => (
-        <div className="variant-edit" key={idx}>
+      {item.variants.map((v, n) => (
+        <div className="variant-edit" key={n}>
           <Field
             label="Measure"
             value={v.label}
             onChange={(label) =>
-              change({ variants: item.variants.map((x, n) => (n === idx ? { ...x, label } : x)) })
+              change({ variants: item.variants.map((x, i) => (i === n ? { ...x, label } : x)) })
             }
           />
           <Field
-            label="Price"
+            label="Selling price"
             value={v.price}
             type="number"
             onChange={(p) =>
               change({
-                variants: item.variants.map((x, n) => (n === idx ? { ...x, price: Number(p) } : x)),
+                variants: item.variants.map((x, i) => (i === n ? { ...x, price: Number(p) } : x)),
               })
             }
           />
@@ -2565,351 +2725,66 @@ function ItemEditor({
               type="number"
               onChange={(p) =>
                 change({
-                  variants: item.variants.map((x, n) => (n === idx ? { ...x, ml: Number(p) } : x)),
+                  variants: item.variants.map((x, i) => (i === n ? { ...x, ml: Number(p) } : x)),
                 })
               }
             />
             <button
               className="text-btn danger"
-              onClick={() => change({ variants: item.variants.filter((_, n) => n !== idx) })}
+              onClick={() => change({ variants: item.variants.filter((_, i) => i !== n) })}
             >
-              Remove variant
+              Remove
             </button>
           </div>
         </div>
       ))}
-      <Btn
-        onClick={() =>
-          change({ variants: [...item.variants, { label: "New", price: item.price, ml: 0 }] })
-        }
-      >
-        <Plus size={15} /> Add variant
+      <Btn onClick={() => change({ variants: [...item.variants, { label: "", price: 0, ml: 0 }] })}>
+        Add variant
       </Btn>
-      <h3>Recipe deductions</h3>
+      <h3>Recipe stock deduction</h3>
       {item.recipe.map((r, n) => (
         <div className="form-two" key={n}>
-          <div>
-            <span className="muted">
-              Ingredient: {items.find((i) => i.id === r.id)?.name ?? "Choose ingredient"}
-            </span>
-            <div className="modifier-options">
-              {items
-                .filter((i) => i.id !== item.id && i.unit === "ml")
-                .map((i) => (
-                  <button
-                    key={i.id}
-                    className={r.id === i.id ? "active" : ""}
-                    onClick={() =>
-                      change({
-                        recipe: item.recipe.map((x, idx) => (idx === n ? { ...x, id: i.id } : x)),
-                      })
-                    }
-                  >
-                    {i.name}
-                  </button>
-                ))}
-            </div>
-          </div>
-          <Field
-            label="Quantity used per sale"
-            value={r.amount}
-            type="number"
-            onChange={(v) =>
-              change({
-                recipe: item.recipe.map((x, i) => (i === n ? { ...x, amount: Number(v) } : x)),
-              })
+          <Choice
+            label="Ingredient"
+            value={r.id}
+            onChange={(id) =>
+              change({ recipe: item.recipe.map((x, i) => (i === n ? { ...x, id } : x)) })
             }
+            options={items
+              .filter((i) => i.id !== item.id)
+              .map((i) => ({ value: i.id, label: i.name + " (" + i.unit + ")" }))}
           />
+          <div>
+            <Field
+              label="Quantity per sale"
+              value={r.amount}
+              onChange={(v) =>
+                change({
+                  recipe: item.recipe.map((x, i) => (i === n ? { ...x, amount: Number(v) } : x)),
+                })
+              }
+              type="number"
+            />
+            <button
+              className="text-btn danger"
+              onClick={() => change({ recipe: item.recipe.filter((_, i) => i !== n) })}
+            >
+              Remove ingredient
+            </button>
+          </div>
         </div>
       ))}
-      <p className="fineprint">
-        Recipes deduct the specified quantity from each selected ingredient.
-      </p>
-      <Btn onClick={() => change({ recipe: [...item.recipe, { id: "", amount: 30 }] })}>
+      <Btn onClick={() => change({ recipe: [...item.recipe, { id: "", amount: 0 }] })}>
         Add recipe ingredient
       </Btn>
       <div className="heading-actions">
-        <Btn primary onClick={save}>
+        <Btn primary disabled={busy || !categories.length} onClick={save}>
           Save item
         </Btn>
-        <Btn onClick={remove}>
-          <Trash2 size={16} /> Delete
+        <Btn disabled={busy} onClick={remove}>
+          Delete item
         </Btn>
       </div>
-    </div>
-  );
-}
-function SettingsPanel({
-  state,
-  update,
-  connected,
-  connect,
-  guard,
-  drawer,
-  onAuth,
-  toast,
-}: {
-  state: State;
-  update: (fn: (s: State) => State) => void;
-  connected: string;
-  connect: (s: string) => Promise<void>;
-  guard: (a: string, r: () => void) => Promise<void>;
-  drawer: () => Promise<void>;
-  onAuth: () => void;
-  toast: (s: string) => void;
-}) {
-  const [draft, setDraft] = useState(state.settings);
-  const change = (p: Partial<State["settings"]>) => setDraft({ ...draft, ...p });
-  return (
-    <div className="settings-grid">
-      <div className="data-card">
-        <h2>
-          <UtensilsCrossed size={19} /> Business & tax invoice
-        </h2>
-        <div className="form-grid">
-          <Field label="Business name" value={draft.name} onChange={(name) => change({ name })} />
-          <div className="form-two">
-            <Field label="GSTIN" value={draft.gstin} onChange={(gstin) => change({ gstin })} />
-            <Field
-              label="FSSAI number"
-              value={draft.fssai}
-              onChange={(fssai) => change({ fssai })}
-            />
-          </div>
-          <Field
-            label="Receipt footer"
-            value={draft.footer}
-            onChange={(footer) => change({ footer })}
-          />
-          <p className="warning">
-            Maharashtra liquor VAT / excise treatment must be confirmed with your accountant. Set
-            rates and inclusive / exempt treatment per item in Inventory; sample liquor has 0%
-            unconfigured tax.
-          </p>
-        </div>
-      </div>
-      <div className="data-card">
-        <h2>
-          <Printer size={19} /> Hardware & printer settings
-        </h2>
-        <p>GOBBLER GS-406A · 6 bill / 4 coin drawer</p>
-        <p className="muted">
-          Connect the RJ11/RJ12 cable to your thermal printer, not directly to this device. Desktop
-          Chrome / Edge supports direct connections.
-        </p>
-        <div className="modifier-options">
-          {["58", "80"].map((width) => (
-            <button
-              key={width}
-              className={draft.width === width ? "active" : ""}
-              onClick={() => change({ width })}
-            >
-              {width} mm
-            </button>
-          ))}
-        </div>
-        <div className="modifier-options">
-          {[0, 1].map((pin) => (
-            <button
-              key={pin}
-              className={draft.drawerPin === pin ? "active" : ""}
-              onClick={() => change({ drawerPin: pin })}
-            >
-              Pin {pin === 0 ? "2" : "5"}
-            </button>
-          ))}
-        </div>
-        <div className="heading-actions">
-          <Btn onClick={() => void connect("USB")}>Connect USB</Btn>
-          <Btn onClick={() => void connect("Serial")}>Connect Serial</Btn>
-        </div>
-        <p className="fineprint">
-          {connected
-            ? connected + " connected"
-            : "No raw printer connected · Browser print available"}
-        </p>
-        <div className="heading-actions">
-          <Btn onClick={() => void guard("Hardware drawer test", () => void drawer())}>
-            Test drawer
-          </Btn>
-          <Btn
-            onClick={() =>
-              void rawPrint("BANDObast\nPrinter test\n80/58mm ESC/POS\n")
-                .then(() => toast("Test sent."))
-                .catch((e) => toast(e.message))
-            }
-          >
-            Raw print test
-          </Btn>
-        </div>
-        <p className="fineprint">
-          Cash payments trigger the drawer only when a direct printer is connected. Browser print
-          cannot open a drawer. Devices may need compatible USB drivers.
-        </p>
-      </div>
-      <div className="data-card">
-        <h2>
-          <Clock3 size={19} /> Rates & happy hour
-        </h2>
-        <div className="form-two">
-          <Field
-            label="Happy hour start"
-            value={draft.happyStart}
-            onChange={(happyStart) => change({ happyStart })}
-            type="time"
-          />
-          <Field
-            label="Happy hour end"
-            value={draft.happyEnd}
-            onChange={(happyEnd) => change({ happyEnd })}
-            type="time"
-          />
-        </div>
-        <Field
-          label="Scheduled discount %"
-          value={draft.happyDiscount}
-          onChange={(v) => change({ happyDiscount: Number(v) })}
-          type="number"
-        />
-        {Object.entries(draft.tiers).map(([section, amount]) => (
-          <Field
-            key={section}
-            label={section + " rate multiplier"}
-            value={amount}
-            onChange={(v) => change({ tiers: { ...draft.tiers, [section]: Number(v) } })}
-            type="number"
-          />
-        ))}
-      </div>
-      <div className="data-card">
-        <h2>
-          <ShieldCheck size={19} /> Staff & data
-        </h2>
-        <p>
-          Staff profiles and manager approval are verified by Lovable Cloud. Billing and stock
-          remain on this till for offline service.
-        </p>
-        <Btn onClick={onAuth}>Sign in / Add staff account</Btn>
-        <StaffManager toast={toast} />
-        <p className="warning">
-          The owner must confirm their account before the first Manager role can be assigned. No
-          default PIN or automatic owner grant is used.
-        </p>
-        <Btn
-          onClick={() =>
-            download(JSON.stringify(state, null, 2), "bandobast-backup.json", "application/json")
-          }
-        >
-          <Download size={17} /> Export full backup
-        </Btn>
-        <label className="btn backup-import">
-          Restore backup
-          <input
-            aria-label="Restore backup file"
-            type="file"
-            accept=".json"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              try {
-                const parsed = JSON.parse(await file.text()) as State;
-                if (
-                  parsed.version !== 1 ||
-                  !Array.isArray(parsed.items) ||
-                  !Array.isArray(parsed.tables) ||
-                  !Array.isArray(parsed.sales) ||
-                  !parsed.settings
-                )
-                  throw Error("Invalid backup");
-                if (
-                  !window.confirm(
-                    "Replace this till’s data with the selected backup? Export current data first.",
-                  )
-                )
-                  return;
-                void guard("Restore till backup", () => update(() => parsed));
-              } catch {
-                toast("Invalid or unreadable backup file.");
-              }
-            }}
-          />
-        </label>
-        <p className="fineprint">
-          Backup includes orders, menu, sales, cash and local audit. Keep it private. Clearing this
-          browser deletes till data.
-        </p>
-      </div>
-      <Btn
-        primary
-        className="save-settings"
-        onClick={() => {
-          if (
-            !draft.name.trim() ||
-            draft.happyDiscount < 0 ||
-            draft.happyDiscount > 100 ||
-            Object.values(draft.tiers).some((v) => v <= 0)
-          ) {
-            toast("Check business name, discount and rate multipliers.");
-            return;
-          }
-          void guard("Update POS settings", () => update((x) => ({ ...x, settings: draft })));
-        }}
-      >
-        Save settings with manager approval
-      </Btn>
-    </div>
-  );
-}
-
-function StaffManager({ toast }: { toast: (s: string) => void }) {
-  const [rows, setRows] = useState<
-    { staff_id: string; display_name: string; staff_role: "cashier" | "captain" | "manager" }[]
-  >([]);
-  return (
-    <div className="staff-manager">
-      <Btn
-        onClick={async () => {
-          const { data, error } = await supabase.rpc("list_staff");
-          if (error) {
-            toast("Sign in as a Manager to view staff.");
-            return;
-          }
-          setRows(data ?? []);
-        }}
-      >
-        Manage staff roles
-      </Btn>
-      {rows.map((r) => (
-        <div className="staff-role" key={r.staff_id + r.staff_role}>
-          <b>{r.display_name}</b>
-          <small>{r.staff_role}</small>
-          <div className="modifier-options">
-            {(["cashier", "captain", "manager"] as const).map((role) => (
-              <button
-                key={role}
-                className={r.staff_role === role ? "active" : ""}
-                onClick={async () => {
-                  if (!window.confirm("Assign " + role + " to " + r.display_name + "?")) return;
-                  const { error } = await supabase.rpc("set_staff_role", {
-                    _staff_id: r.staff_id,
-                    _role: role,
-                  });
-                  if (error) {
-                    toast("Role change refused. Owner access is protected.");
-                    return;
-                  }
-                  setRows(
-                    rows.map((x) => (x.staff_id === r.staff_id ? { ...x, staff_role: role } : x)),
-                  );
-                  toast("Staff role updated and logged online.");
-                }}
-              >
-                {role}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
     </div>
   );
 }
