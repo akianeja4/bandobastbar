@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { scryptSync } from "node:crypto";
-import { emptySnapshot, type Command } from "../lib/register-model";
+import { applyCommand, emptySnapshot, type Command } from "../lib/register-model";
 const fake = vi.hoisted(() => ({
   role: "admin",
   pinHash: "",
@@ -117,15 +117,137 @@ describe("PIN-only register opening", () => {
     ).rejects.toThrow("Too many");
     expect(fake.writes).toBe(0);
   });
-  it("does not allow a PIN to replace approval for cash movements", async () => {
+  it("uses a PIN instead of password approval for cash movements", async () => {
     const command = {
       type: "cash",
       revision: 0,
       amount: 100,
       note: "Opening",
       kind: "Pay in",
+      pin: "1234",
     } as Command;
-    await expect(execute(client, id, command)).rejects.toThrow("account password");
+    const result = await execute(client, id, command);
+    expect(result.snapshot.register.cash[0]?.amount).toBe(100);
+    expect(fake.passwordCalls).toBe(0);
+    expect(fake.writes).toBe(1);
+  });
+});
+
+describe("Counter recovery and role restrictions", () => {
+  it("Admin takeover preserves the counter bill and records the prior operator", async () => {
+    const state = emptySnapshot();
+    state.register.counterOwner = "previous-operator";
+    const counter = state.register.tables.find((t) => t.id === "COUNTER")!;
+    counter.guest = "Existing customer";
+    counter.started = 123;
+    counter.lines = [
+      {
+        id: "existing-line",
+        itemId: "existing-food",
+        name: "Existing order",
+        kind: "food",
+        qty: 2,
+        price: 100,
+        unit: "plate",
+        ml: 0,
+        tax: 0,
+        inclusive: false,
+        sent: 2,
+        note: "Keep this bill",
+        recipe: [],
+      },
+    ];
+    fake.state = state;
+    const result = await execute(client, id, {
+      type: "counter",
+      action: "Take Over Counter",
+      revision: 0,
+      pin: "1234",
+    });
+    expect(result.snapshot.register.counterOwner).toBe(id);
+    expect(result.snapshot.register.tables.find((t) => t.id === "COUNTER")).toEqual(counter);
+    expect(result.action).toContain("previous-operator");
+    expect(fake.passwordCalls).toBe(0);
+  });
+  it("a password cannot substitute for a missing daily approval PIN", async () => {
+    await expect(
+      execute(client, id, {
+        type: "cash",
+        revision: 0,
+        amount: 100,
+        kind: "Pay in",
+        note: "Test",
+        password: "a-long-test-password",
+      }),
+    ).rejects.toThrow("four-digit");
     expect(fake.writes).toBe(0);
+    expect(fake.passwordCalls).toBe(0);
+  });
+  it.each(["cashier", "manager"])(
+    "%s cannot take over another staff member's counter",
+    async (role) => {
+      fake.role = role;
+      await expect(
+        execute(client, id, {
+          type: "counter",
+          action: "Take Over Counter",
+          revision: 0,
+          pin: "1234",
+        }),
+      ).rejects.toThrow("Only Admin");
+      expect(fake.writes).toBe(0);
+    },
+  );
+  it("counter closing uses the operator PIN without a password", async () => {
+    const state = emptySnapshot();
+    state.register.counterOwner = id;
+    fake.state = state;
+    const result = await execute(client, id, {
+      type: "counter",
+      action: "Closed Counter",
+      revision: 0,
+      pin: "1234",
+    });
+    expect(result.snapshot.register.counterOwner).toBeNull();
+    expect(fake.passwordCalls).toBe(0);
+  });
+  it("a Cashier PIN cannot approve a discount", async () => {
+    fake.role = "cashier";
+    await expect(
+      execute(client, id, { type: "discount", table: "T1", amount: 10, revision: 0, pin: "1234" }),
+    ).rejects.toThrow("Manager or Admin");
+    expect(fake.writes).toBe(0);
+  });
+  it("Admin discounts verify the PIN without an account password", async () => {
+    const result = await execute(client, id, {
+      type: "discount",
+      table: "T1",
+      amount: 10,
+      revision: 0,
+      pin: "1234",
+    });
+    expect(result.snapshot.register.tables.find((t) => t.id === "T1")?.discount).toBe(10);
+    expect(fake.passwordCalls).toBe(0);
+  });
+  it("day close verifies the PIN without an account password", async () => {
+    const result = await execute(client, id, {
+      type: "close",
+      actual: 0,
+      revision: 0,
+      pin: "1234",
+    });
+    expect(result.snapshot.register.closes).toHaveLength(1);
+    expect(fake.passwordCalls).toBe(0);
+  });
+  it("counter takeover cannot bypass pure-model Admin enforcement", () => {
+    expect(() =>
+      applyCommand(
+        emptySnapshot(),
+        { type: "counter", action: "Take Over Counter", revision: 0, pin: "1234" },
+        { id, name: "Cashier", email: "test@example.test", role: "cashier", isAdmin: false },
+        Date.now(),
+        () => "id",
+      ),
+    ).toThrow("Only Admin");
   });
 });

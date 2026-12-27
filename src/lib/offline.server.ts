@@ -10,7 +10,7 @@ import {
   type DeviceEvent,
   type SyncReceipt,
 } from "./offline-model";
-import { pinOnlyCounter, type Actor, type Snapshot } from "./register-model";
+import { needsApproval, type Actor, type Snapshot } from "./register-model";
 import type { Sale } from "./pos";
 type Client = SupabaseClient<Database>;
 async function db() {
@@ -174,13 +174,12 @@ export async function sync(client: Client, id: string, e: DeviceEvent): Promise<
       }
     }
     const c = e.payload.command;
-    if (c.password || (c.type === "counter" && c.pin)) {
+    if (c.password || c.pin) {
       status = "rejected";
       throw Error("Credentials cannot be included in a device event.");
     }
     if (
-      c.type === "counter" &&
-      (pinOnlyCounter(c) || (!lease.actor.isAdmin && lease.actor.role !== "manager")) &&
+      (c.type === "counter" || needsApproval(c, s as unknown as Snapshot)) &&
       !lease.pinVerified
     ) {
       status = "rejected";

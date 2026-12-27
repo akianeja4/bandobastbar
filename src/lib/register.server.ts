@@ -7,7 +7,6 @@ import {
   applyCommand,
   needsApproval,
   privileged,
-  pinOnlyCounter,
   indiaDay,
   withParcel,
   type Actor,
@@ -155,16 +154,13 @@ export async function execute(client: Client, id: string, c: Command) {
   if (c.revision !== s.revision) throw Error("Till changed. Refresh and try again.");
   if (needsApproval(c, s)) {
     if (!privileged(a.role, a.isAdmin)) throw Error("Manager or Admin approval required.");
-    await verifyPassword(a, c.password);
+    await verifyPin(a, c.pin ?? "");
   }
   if (c.type === "counter") {
     if (a.role === "captain") throw Error("Captains cannot open the register or drawer.");
-    if (pinOnlyCounter(c)) await verifyPin(a, c.pin);
-    else if (privileged(a.role, a.isAdmin)) await verifyPassword(a, c.password);
-    else {
-      await verifyPassword(a, c.password);
-      await verifyPin(a, c.pin);
-    }
+    if (c.action === "Take Over Counter" && !a.isAdmin)
+      throw Error("Only Admin can take over another operator's counter.");
+    await verifyPin(a, c.pin);
   }
   const b = bounds();
   let expected =

@@ -111,7 +111,11 @@ export type StaffRow = {
   enabled: boolean;
   has_pin: boolean;
 };
-const base = { revision: z.number().int().min(0), password: z.string().max(200).optional() };
+const base = {
+  revision: z.number().int().min(0),
+  password: z.string().max(200).optional(),
+  pin: z.string().max(20).optional(),
+};
 export const commandSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("saveItem"), item: itemSchema }),
   z.object({ ...base, type: z.literal("deleteItem"), id: z.string() }),
@@ -224,7 +228,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.object({
     ...base,
     type: z.literal("counter"),
-    action: z.enum(["Opened Counter", "Closed Counter", "Manual Drawer Open"]),
+    action: z.enum(["Opened Counter", "Closed Counter", "Manual Drawer Open", "Take Over Counter"]),
     pin: z.string().max(20),
   }),
 ]);
@@ -260,8 +264,6 @@ export function emptySnapshot(): Snapshot {
   };
 }
 export const privileged = (role: Role, isAdmin = false) => isAdmin || role === "manager";
-export const pinOnlyCounter = (c: Command) =>
-  c.type === "counter" && (c.action === "Opened Counter" || c.action === "Manual Drawer Open");
 export function needsApproval(c: Command, s: Snapshot) {
   const t = "table" in c ? s.register.tables.find((t) => t.id === c.table) : null;
   return (
@@ -740,7 +742,12 @@ export function applyCommand(
         round(c.actual - expectedCash);
       break;
     case "counter": {
-      if (c.action === "Opened Counter") {
+      if (c.action === "Take Over Counter") {
+        if (!actor.isAdmin) throw Error("Only Admin can take over another operator's counter.");
+        const previous = s.register.counterOwner;
+        s.register.counterOwner = actor.id;
+        action = "Take Over Counter · Previous operator: " + (previous ?? "none");
+      } else if (c.action === "Opened Counter") {
         if (s.register.counterOwner && s.register.counterOwner !== actor.id)
           throw Error("Another staff member has this counter open.");
         s.register.counterOwner = actor.id;
@@ -752,7 +759,7 @@ export function applyCommand(
         s.register.counterOwner = null;
       } else pulse = true;
       counterAction = c.action;
-      action = c.action;
+      if (c.action !== "Take Over Counter") action = c.action;
       message = c.action + " recorded online.";
       break;
     }

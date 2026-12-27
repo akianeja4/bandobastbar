@@ -1,5 +1,5 @@
 import type { Actor, Snapshot, Command } from "./register-model";
-import { needsApproval, pinOnlyCounter } from "./register-model";
+import { needsApproval } from "./register-model";
 import type { Sale } from "./pos";
 import {
   canonical,
@@ -255,14 +255,7 @@ export async function offlineCommand(c: Command) {
     const w = await get<Working>("meta", "working");
     if (!w) throw Error("Load the live till online before offline use.");
     if (c.type === "counter" || needsApproval(c, w.snapshot))
-      await verifySecret(
-        p,
-        pinOnlyCounter(c) ? null : (c.password ?? ""),
-        c.type === "counter" &&
-          (pinOnlyCounter(c) || (!p.lease.actor.isAdmin && p.lease.actor.role !== "manager"))
-          ? c.pin
-          : undefined,
-      );
+      await verifySecret(p, null, c.pin ?? "");
     const ids = Array.from({ length: 10 }, () => crypto.randomUUID());
     const time = Math.max(Date.now(), ((await get<number>("meta", "lastEventTime")) ?? 0) + 1);
     if (

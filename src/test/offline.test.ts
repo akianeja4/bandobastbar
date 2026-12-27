@@ -35,11 +35,12 @@ const a: Actor = {
 };
 const time = Date.UTC(2026, 11, 26, 14);
 function lease(): Lease {
+  const now = Date.now();
   return {
     id: "22222222-2222-4222-8222-222222222222",
     actor: a,
-    issuedAt: Date.now() - 1000,
-    expiresAt: Date.now() + 86399000,
+    issuedAt: now - 1000,
+    expiresAt: now + 86399000,
     pinVerified: true,
   };
 }
@@ -98,6 +99,25 @@ beforeEach(async () => {
   }
 });
 describe("Offline access and commands", () => {
+  it("verifies daily approval PINs offline and removes them from queued commands", async () => {
+    await prepareCache(lease(), "a-long-test-password", "1234");
+    await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
+    await offlineLogin(a.email, "a-long-test-password");
+    await expect(
+      offlineCommand({ type: "discount", table: "T1", revision: 0, amount: 10, pin: "9999" }),
+    ).rejects.toThrow("did not match");
+    const result = await offlineCommand({
+      type: "discount",
+      table: "T1",
+      revision: 0,
+      amount: 10,
+      pin: "1234",
+    });
+    expect(result.snapshot.register.tables.find((t) => t.id === "T1")?.discount).toBe(10);
+    const event = (await entries()).find((e) => e.payload.command.type === "discount");
+    expect(event?.payload.command.pin).toBeUndefined();
+    expect(event?.payload.command.password).toBeUndefined();
+  });
   it.each(["Opened Counter", "Manual Drawer Open"] as const)(
     "verifies Admin PIN without a password for %s and strips credentials from events",
     async (action) => {

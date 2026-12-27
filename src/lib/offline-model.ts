@@ -52,7 +52,7 @@ export function unsigned(e: DeviceEvent) {
   return canonical(v);
 }
 export function cleanCommand(c: Command): Command {
-  const { password, ...v } = c;
+  const { password, pin, ...v } = c;
   return commandSchema.parse({ ...v, ...(c.type === "counter" ? { pin: "" } : {}) });
 }
 export function validLease(lease: Lease, time: number) {

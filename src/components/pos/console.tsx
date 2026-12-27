@@ -52,8 +52,6 @@ import {
 import {
   emptySnapshot,
   withParcel,
-  privileged,
-  pinOnlyCounter,
   needsApproval,
   indiaDay,
   type Command,
@@ -768,12 +766,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
       setPin("");
       setPassword("");
       setNotice("");
-      setModal(
-        c.type === "counter" &&
-          (pinOnlyCounter(c) || !privileged(actor?.role ?? "pending", isAdmin))
-          ? "pin"
-          : "approval",
-      );
+      setModal("pin");
     } else mutation.mutate(c);
   }
   const base = { revision: snapshot.revision };
@@ -786,7 +779,12 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   };
   function selectTable(id: string) {
     if (id === "COUNTER" && register.counterOwner !== actor?.id) {
-      send({ ...base, type: "counter", action: "Opened Counter", pin: "" });
+      send({
+        ...base,
+        type: "counter",
+        action: register.counterOwner && isAdmin ? "Take Over Counter" : "Opened Counter",
+        pin: "",
+      });
       return;
     }
     setSelected(id);
@@ -1070,6 +1068,17 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               {online ? <Wifi size={14} /> : <WifiOff size={14} />}{" "}
               {online ? "Online" : "Offline · device mode"}
             </span>
+            <button
+              className="btn printer-connect"
+              aria-label={connected ? "Printer connected · " + connected : "Connect printer"}
+              onClick={() => {
+                setNotice("");
+                setModal("printer");
+              }}
+            >
+              <Printer size={16} />
+              <span>{connected ? "Printer · " + connected : "Connect printer"}</span>
+            </button>
             <div className="header-divider" />
             <span className="date">
               {now
@@ -1230,25 +1239,44 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                         {register.counterOwner
                           ? register.counterOwner === actor?.id
                             ? "Open · You are the operator"
-                            : "Open · Another staff member is operating"
+                            : isAdmin
+                              ? "Open · Another operator · Take over with your PIN"
+                              : "Open · Another staff member is operating · Ask Admin to transfer access"
                           : "Closed · Enter your staff PIN to open"}
                       </p>
                     </div>
                     <Btn
                       primary
-                      disabled={busy || !can}
+                      disabled={
+                        busy ||
+                        !can ||
+                        (!!register.counterOwner && register.counterOwner !== actor?.id && !isAdmin)
+                      }
                       onClick={() => {
                         if (register.counterOwner === actor?.id) {
                           setSelected("COUNTER");
                           go("menu");
                         } else
-                          send({ ...base, type: "counter", action: "Opened Counter", pin: "" });
+                          send({
+                            ...base,
+                            type: "counter",
+                            action:
+                              register.counterOwner && isAdmin
+                                ? "Take Over Counter"
+                                : "Opened Counter",
+                            pin: "",
+                          });
                       }}
                     >
-                      {register.counterOwner === actor?.id ? "Go to counter" : "Open Counter Sale"}{" "}
+                      {register.counterOwner === actor?.id
+                        ? "Go to counter"
+                        : register.counterOwner && isAdmin
+                          ? "Take over counter"
+                          : "Open Counter Sale"}{" "}
                       <ArrowRight size={17} />
                     </Btn>
-                    {register.counterOwner === actor?.id && (
+                    {(register.counterOwner === actor?.id ||
+                      (isAdmin && !!register.counterOwner)) && (
                       <Btn
                         disabled={busy}
                         onClick={() =>
@@ -1996,7 +2024,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     <p className="fineprint">
                       Registered users have no till access until assigned a role. Admin can only be
                       granted to designated email addresses. Counter PINs supplement personal
-                      accounts; privileged actions require account passwords.
+                      accounts; daily POS approvals use staff PINs and role checks.
                     </p>
                     {admins.error && <p className="warning">{admins.error.message}</p>}
                     {admins.data?.staff.map((s) => (
@@ -2393,8 +2421,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
             {(
               {
                 auth: "Staff sign in",
-                pin: "Counter PIN verification",
-                approval: "Account password approval",
+                printer: "Connect printer",
+                pin: "Staff PIN verification",
+                approval: "Staff PIN approval",
                 variant: item?.name,
                 edit: "Menu & inventory editor",
                 sources: "Select Source Bottle",
@@ -2415,13 +2444,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
             )[modal] ?? "Register"}
           </DialogTitle>
           <DialogDescription>
-            {modal === "pin"
-              ? pending && pinOnlyCounter(pending)
-                ? "Your four-digit staff PIN opens the counter or cash drawer. No account password is needed. The action is recorded under your name."
-                : "Counter PIN plus account password verifies the signed-in staff member. The action is logged with exact server time."
-              : modal === "approval"
-                ? "Admin and Manager privileges require personal account password verification, not a four-digit PIN."
-                : "Bandobast · Protected Cloud register"}
+            {modal === "pin" || modal === "approval"
+              ? "Enter your four-digit staff PIN to verify this action. Your role still determines what you can approve. No account password is needed."
+              : "Bandobast · Protected Cloud register"}
           </DialogDescription>
           {notice && (
             <div className="dialog-notice" role="status">
@@ -2430,6 +2455,48 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 ×
               </button>
             </div>
+          )}
+          {modal === "printer" && (
+            <>
+              <p className="fineprint">
+                Choose your thermal printer connection. Direct printing uses desktop Chrome or Edge
+                and works without internet once connected.
+              </p>
+              <div className="heading-actions">
+                <Btn
+                  onClick={() =>
+                    void connectUSB()
+                      .then(() => {
+                        setConnected("USB");
+                        setNotice("USB printer connected.");
+                      })
+                      .catch((e) =>
+                        setNotice(e instanceof Error ? e.message : "Printer connection failed."),
+                      )
+                  }
+                >
+                  Connect USB
+                </Btn>
+                <Btn
+                  onClick={() =>
+                    void connectSerial()
+                      .then(() => {
+                        setConnected("Serial");
+                        setNotice("Serial printer connected.");
+                      })
+                      .catch((e) =>
+                        setNotice(e instanceof Error ? e.message : "Printer connection failed."),
+                      )
+                  }
+                >
+                  Connect Serial
+                </Btn>
+              </div>
+              <p className="fineprint">
+                {connected ? connected + " printer connected" : "No direct printer connected"}.
+                Browser printing is still available; it cannot open the cash drawer.
+              </p>
+            </>
           )}
           {modal === "auth" && (
             <>
@@ -2450,7 +2517,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     } else if (signup) {
                       if (authPassword.length < 12)
                         throw Error(
-                          "Use an account password of at least 12 characters for counter and approval access.",
+                          "Use an account password of at least 12 characters to sign in. After login, daily POS approvals use your staff PIN.",
                         );
                       const { error } = await supabase.auth.signUp({
                         email,
@@ -2539,22 +2606,15 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                   {actor?.name} · {actor?.isAdmin ? "Admin" : actor?.role}
                 </span>
               </div>
-              {modal === "pin" ? (
+              {(modal === "pin" || modal === "approval") && (
                 <>
                   <Field
-                    label="Your 4-digit Counter PIN"
+                    label="Your 4-digit staff PIN"
                     value={pin}
                     onChange={(v) => setPin(v.replace(/\D/g, "").slice(0, 4))}
                     type="password"
                   />
-                  {pending && !pinOnlyCounter(pending) && (
-                    <Field
-                      label="Your account password (12+ characters)"
-                      value={password}
-                      onChange={setPassword}
-                      type="password"
-                    />
-                  )}
+
                   <div className="keypad">
                     {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "⌫"].map((k) => (
                       <button
@@ -2574,35 +2634,26 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     ))}
                   </div>
                 </>
-              ) : (
-                <Field
-                  label="Your account password (12+ characters)"
-                  value={password}
-                  onChange={setPassword}
-                  type="password"
-                />
               )}
               <Btn
                 primary
-                disabled={
-                  busy ||
-                  (modal === "pin"
-                    ? pin.length !== 4 ||
-                      !pending ||
-                      (!pinOnlyCounter(pending) && password.length < 12)
-                    : password.length < 12)
-                }
+                disabled={busy || pin.length !== 4}
                 onClick={() => {
                   if (pending)
                     mutation.mutate({
                       ...pending,
-                      ...(pending.type === "counter" ? { pin } : {}),
-                      ...(!pinOnlyCounter(pending) ? { password } : {}),
+                      pin,
                     });
                 }}
               >
                 Verify & record action
               </Btn>
+              {pending?.type === "counter" && pending.action === "Take Over Counter" && (
+                <p className="fineprint">
+                  This transfers counter responsibility to you, preserves all orders, and records
+                  the previous operator.
+                </p>
+              )}
               {pending?.type === "counter" && pending.action === "Opened Counter" && (
                 <p className="fineprint">After opening, select Counter Sale to begin billing.</p>
               )}

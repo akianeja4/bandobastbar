@@ -120,14 +120,16 @@ async function event(type = "counter"): Promise<DeviceEvent> {
     user_id: a.id,
     user_email: a.email,
     role: a.role,
-    action_type: type === "login" ? "Login" : "Opened Counter",
+    action_type: type === "login" ? "Login" : type === "discount" ? "discount" : "Opened Counter",
     device_timestamp: new Date().toISOString(),
     previous_hash: "",
     payload: {
       command:
         type === "login"
           ? { type: "note" as const, revision: 0, table: "T1", note: "", guest: false }
-          : { type: "counter" as const, revision: 0, action: "Opened Counter" as const, pin: "" },
+          : type === "discount"
+            ? { type: "discount" as const, revision: 0, table: "T1", amount: 10 }
+            : { type: "counter" as const, revision: 0, action: "Opened Counter" as const, pin: "" },
       ids: [],
     },
   };
@@ -139,6 +141,11 @@ async function event(type = "counter"): Promise<DeviceEvent> {
   return { ...unsigned, signature: Buffer.from(sig).toString("base64") };
 }
 describe("Verified Cloud replay", () => {
+  it("rejects daily PIN approvals without a PIN-verified lease", async () => {
+    fake.lease.pin_verified = false;
+    expect((await sync({} as any, a.id, await event("discount"))).status).toBe("rejected");
+    expect(fake.calls).toBe(0);
+  });
   it("invalidates revoked or stale-role device access on online verification", async () => {
     expect((await deviceAccess({} as any, a.id, fake.lease.id)).leaseValid).toBe(true);
     fake.lease.revoked = true;

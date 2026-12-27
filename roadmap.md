@@ -46,3 +46,13 @@
 # PIN-only counter and drawer opening
 - [x] Replace password prompts with verified staff PINs for counter and manual cash drawer opening, including online/offline paths.
 - [x] 141 tests and isolated browser checks cover PIN rejection, successful opening, and unchanged privileged password approvals. Physical drawer operation still requires restaurant hardware.
+
+# After-login PIN approvals and counter recovery
+- [x] Replace daily POS password approvals with staff PIN verification online and offline, retaining role checks.
+- [x] Add explicit Admin counter takeover preserving bills and audit attribution; live signed-in Akshat account confirmed as existing operator without changing live ownership.
+- [x] 152 tests and isolated browser checks cover role restrictions, PIN rejection, takeover, closing and cash approvals; live takeover and physical hardware remain owner checks.
+- [x] Owner confirmed daily POS approvals only; Admin security settings and offline-device setup retain passwords.
+
+# Printer shortcut
+- [x] Add Connect printer beside the top online indicator, using existing USB/Serial controls.
+- [x] Browser checks at 1280px, 942px and 375px verify placement, error feedback and simulated USB success; physical printing requires hardware.
