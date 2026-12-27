@@ -6,6 +6,10 @@ import {
   sealedSummary,
   sizeName,
   type BottleCounts,
+  type BottleSize,
+  type PouringSize,
+  remainingFor,
+  pouringSizes,
 } from "@/lib/bottle-stock";
 import type { Item } from "@/lib/pos";
 
@@ -75,16 +79,16 @@ function BottleActions({
 }: {
   item: Item;
   busy: boolean;
-  onOpen: (id: string, source: 1000 | 2000) => void;
-  onCheck: (id: string, pegs: number) => void;
+  onOpen: (id: string, source: PouringSize) => void;
+  onCheck: (id: string, pegs: number, source?: BottleSize) => void;
 }) {
   const b = item.bottles!;
-  const [source, setSource] = useState<1000 | 2000>(b.source);
+  const [source, setSource] = useState<PouringSize>(b.source === 375 ? 2000 : b.source);
   const [pegs, setPegs] = useState("");
   return (
     <div className="form-grid">
       <div className="modifier-options" aria-label={`${item.name} pouring source`}>
-        {([1000, 2000] as const).map((size) => (
+        {pouringSizes.map((size) => (
           <button
             key={size}
             className={source === size ? "active" : ""}
@@ -97,12 +101,14 @@ function BottleActions({
       </div>
       <button
         className="btn"
-        disabled={busy || !!b.open?.remaining || b.sealed[String(source) as keyof BottleCounts] < 1}
+        disabled={
+          busy || remainingFor(b, source) > 0 || b.sealed[String(source) as keyof BottleCounts] < 1
+        }
         onClick={() => onOpen(item.id, source)}
       >
         Open New Bottle · {item.name}
       </button>
-      {!!b.open?.remaining && (
+      {remainingFor(b, source) > 0 && (
         <div className="form-two">
           <label className="field">
             <span>{item.name} physical check — pegs of 30ml</span>
@@ -121,9 +127,9 @@ function BottleActions({
               pegs === "" ||
               !Number.isFinite(Number(pegs)) ||
               Number(pegs) < 0 ||
-              Number(pegs) * 30 > b.open.size
+              Number(pegs) * 30 > source
             }
-            onClick={() => onCheck(item.id, Number(pegs))}
+            onClick={() => onCheck(item.id, Number(pegs), source)}
           >
             Save physical check · {item.name}
           </button>
@@ -143,8 +149,8 @@ export function BottleInventory({
   items: Item[];
   isAdmin: boolean;
   busy: boolean;
-  onOpen: (id: string, source: 1000 | 2000) => void;
-  onCheck: (id: string, pegs: number) => void;
+  onOpen: (id: string, source: PouringSize) => void;
+  onCheck: (id: string, pegs: number, source?: BottleSize) => void;
 }) {
   const liquor = items.filter((i) => i.unit === "ml");
   const rows = bottleSheetRows(liquor, Date.now());
@@ -156,8 +162,8 @@ export function BottleInventory({
     >
       <h2>Daily Bottle Stock Sheet</h2>
       <p>
-        Whole sealed bottles by size. Pegs pour only from 1L or 2L bottles; opening is captured
-        before the first daily movement.
+        Whole sealed bottles by size. Staff choose the source bottle for each poured order. Open
+        balances stay separate by size; no replacement bottle opens automatically on exhaustion.
       </p>
       {!liquor.length ? (
         <p>No liquor brands configured yet.</p>

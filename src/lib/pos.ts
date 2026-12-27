@@ -1,4 +1,12 @@
-import { bottleSizes, pour, sellBottle, type BottleSize, type BottleStock } from "./bottle-stock";
+import {
+  bottleSizes,
+  chooseSource,
+  pour,
+  sellBottle,
+  type BottleSize,
+  type BottleStock,
+  type PouringSize,
+} from "./bottle-stock";
 export type Category =
   | "Whisky"
   | "Beer"
@@ -40,7 +48,30 @@ export type Line = {
   sent: number;
   note: string;
   recipe: { id: string; amount: number }[];
+  sources?: Record<string, PouringSize> | undefined;
 };
+export function sourceSummary(line: Line, items: Item[]) {
+  return Object.entries(line.sources ?? {})
+    .map(
+      ([id, size]) =>
+        `${items.find((i) => i.id === id)?.name ?? id}: ${size >= 1000 ? size / 1000 + "L" : size + "ml"}`,
+    )
+    .join(", ");
+}
+export function requiredSources(item: Item, items: Item[], ml: number, label: string) {
+  if (
+    bottleLabel(label) ||
+    bottleLabel(item.unit) ||
+    (item.unit === "ml" && bottleSizes.includes(ml as BottleSize))
+  )
+    return [];
+  return items.filter(
+    (i) =>
+      i.unit === "ml" &&
+      ((i.id === item.id && [30, 60].includes(ml)) ||
+        item.recipe.some((r) => r.id === i.id && r.amount > 0)),
+  );
+}
 export type Table = {
   id: string;
   section: string;
@@ -133,6 +164,14 @@ export function stockAfter(items: Item[], lines: Line[], time = Date.now()) {
         throw Error("Ask Admin to configure bottle counts and a pouring source first.");
       if (!i.bottles) return i;
       const bottles = structuredClone(i.bottles);
+      const selectedPour = (line: Line, amount: number) => {
+        if (amount <= 0) return;
+        const source = line.sources?.[i.id];
+        if (!source || !bottleSizes.includes(source))
+          throw Error(`Select Source Bottle for ${i.name} before serving or settling.`);
+        chooseSource(bottles, source);
+        pour(bottles, amount, time);
+      };
       for (const l of lines) {
         if (l.qty === 0) continue;
         const sourceItem = items.find((item) => item.id === l.itemId);
@@ -142,11 +181,11 @@ export function stockAfter(items: Item[], lines: Line[], time = Date.now()) {
           (sourceItem?.unit === "ml" && bottleSizes.includes(l.ml as BottleSize));
         if (l.itemId === i.id) {
           validateBottleMeasure(l.unit, l.ml);
-          if (!sealedSale && (l.ml === 30 || l.ml === 60)) pour(bottles, l.ml * l.qty, time);
+          if (!sealedSale && (l.ml === 30 || l.ml === 60)) selectedPour(l, l.ml * l.qty);
           else sellBottle(bottles, l.ml, l.qty, time);
         }
         for (const r of sealedSale ? [] : l.recipe.filter((r) => r.id === i.id))
-          pour(bottles, r.amount * l.qty, time);
+          selectedPour(l, r.amount * l.qty);
       }
       return { ...i, bottles };
     }

@@ -6,6 +6,11 @@ import {
   openBottle,
   openSummary,
   stockDay,
+  bottleSizeSchema,
+  chooseSource,
+  remainingFor,
+  pouringSizeSchema,
+  pouringSizes,
 } from "./bottle-stock";
 import {
   makeState,
@@ -15,6 +20,8 @@ import {
   validateBottleMeasure,
   rate,
   tableName,
+  sourceSummary,
+  requiredSources,
   type Item,
   type Line,
   type Table,
@@ -139,13 +146,14 @@ export const commandSchema = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("openBottle"),
     id: z.string(),
-    source: z.union([z.literal(1000), z.literal(2000)]),
+    source: pouringSizeSchema,
   }),
   z.object({
     ...base,
     type: z.literal("physicalBottle"),
     id: z.string(),
     pegs: positive.max(2000 / 30),
+    source: bottleSizeSchema.optional(),
   }),
   z.object({
     ...base,
@@ -154,6 +162,14 @@ export const commandSchema = z.discriminatedUnion("type", [
     itemId: z.string(),
     variant: z.number().int().min(0),
     note: z.string().max(300),
+    sources: z.record(z.string(), pouringSizeSchema).optional(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("lineSources"),
+    table: z.string(),
+    lineId: z.string(),
+    sources: z.record(z.string(), pouringSizeSchema),
   }),
   z.object({
     ...base,
@@ -326,6 +342,8 @@ export function applyCommand(
         const b = c.item.bottles;
         // Open volume and daily movements may only change through stock commands.
         b.open = previous?.bottles?.open ? structuredClone(previous.bottles.open) : null;
+        b.opened = { ...previous?.bottles?.opened };
+        b.source = previous?.bottles?.source ?? b.source;
         if (previous?.bottles) {
           const old = structuredClone(previous.bottles);
           b.daily = dailyStock(old, time);
@@ -424,13 +442,14 @@ export function applyCommand(
       const item = s.catalog.items.find((i) => i.id === c.id);
       if (!item || item.unit !== "ml" || !item.bottles)
         throw Error("Configure this liquor item's bottle stock first.");
-      item.bottles.source = c.source;
+      chooseSource(item.bottles, c.source);
       openBottle(item.bottles, time);
       action = `Opened pouring bottle: ${item.name} · ${openSummary(item.bottles)}`;
       break;
     }
     case "physicalBottle": {
       const item = s.catalog.items.find((i) => i.id === c.id);
+      if (item?.bottles && c.source) chooseSource(item.bottles, c.source);
       if (!item?.bottles?.open || item.bottles.open.remaining <= 0)
         throw Error("No currently open pouring bottle to check.");
       if (c.pegs * 30 > item.bottles.open.size)
@@ -438,7 +457,7 @@ export function applyCommand(
       const d = dailyStock(item.bottles, time);
       d.physicalPegs = c.pegs;
       d.physicalSize = item.bottles.open.size;
-      action = `Physical bottle check: ${item.name} · ${c.pegs} pegs of 30ml`;
+      action = `Physical bottle check: ${item.name} · ${item.bottles.open.size}ml · ${c.pegs} pegs of 30ml`;
       break;
     }
     case "add": {
@@ -452,6 +471,20 @@ export function applyCommand(
         throw Error("Parcel liquor supports sealed 90ml, 180ml and 750ml bottles only.");
       if (item.unit === "ml") validateBottleMeasure(v.label, v.ml);
       const label = parcel && item.unit === "ml" ? `${v.ml}ml bottle` : v.label;
+      const required = requiredSources(item, s.catalog.items, v.ml, label);
+      const sources: NonNullable<Line["sources"]> = {};
+      for (const ingredient of required) {
+        const size = c.sources?.[ingredient.id];
+        if (!size || !pouringSizes.includes(size))
+          throw Error(`Select Source Bottle for ${ingredient.name}.`);
+        if (
+          !ingredient.bottles ||
+          (remainingFor(ingredient.bottles, size) <= 0 &&
+            ingredient.bottles.sealed[String(size) as keyof typeof ingredient.bottles.sealed] < 1)
+        )
+          throw Error(`Insufficient ${size}ml source bottles for ${ingredient.name}.`);
+        sources[ingredient.id] = size;
+      }
       const price = parcel
         ? v.price
         : rate(
@@ -461,7 +494,12 @@ export function applyCommand(
             new Date(time),
           );
       const existing = t.lines.find(
-        (l) => l.itemId === item.id && l.unit === label && l.note === c.note && l.price === price,
+        (l) =>
+          l.itemId === item.id &&
+          l.unit === label &&
+          l.note === c.note &&
+          l.price === price &&
+          JSON.stringify(l.sources ?? {}) === JSON.stringify(sources),
       );
       if (existing) existing.qty += 1;
       else
@@ -479,10 +517,37 @@ export function applyCommand(
           sent: 0,
           note: c.note,
           recipe: parcel && item.unit === "ml" ? [] : item.recipe,
+          sources,
         });
       t.status = "running";
       t.started = t.started || time;
       action = "Added " + item.name + " to " + tableName(t.id);
+      if (Object.keys(sources).length)
+        action += " · Source bottles: " + sourceSummary({ sources } as Line, s.catalog.items);
+      break;
+    }
+    case "lineSources": {
+      const line = t?.lines.find((l) => l.id === c.lineId);
+      if (!line) throw Error("Order line no longer exists.");
+      if (line.sent > 0)
+        throw Error("Served source bottles cannot be changed. Add a new order line.");
+      const item = s.catalog.items.find((i) => i.id === line.itemId);
+      if (!item) throw Error("Item no longer exists.");
+      const sources: NonNullable<Line["sources"]> = {};
+      for (const ingredient of requiredSources(item, s.catalog.items, line.ml, line.unit)) {
+        const size = c.sources[ingredient.id];
+        if (!size || !pouringSizes.includes(size))
+          throw Error(`Select Source Bottle for ${ingredient.name}.`);
+        if (
+          !ingredient.bottles ||
+          (remainingFor(ingredient.bottles, size) <= 0 &&
+            ingredient.bottles.sealed[String(size) as keyof typeof ingredient.bottles.sealed] < 1)
+        )
+          throw Error(`Insufficient source bottles for ${ingredient.name}.`);
+        sources[ingredient.id] = size;
+      }
+      line.sources = sources;
+      action = "Selected source bottles: " + sourceSummary(line, s.catalog.items);
       break;
     }
     case "quantity": {
@@ -521,6 +586,8 @@ export function applyCommand(
         }))
         .filter((x) => x.lines.length);
       action = "Sent KOT / BOT · " + tableName(t.id);
+      const sourceDetails = pending.map((l) => sourceSummary(l, s.catalog.items)).filter(Boolean);
+      if (sourceDetails.length) action += " · Source bottles: " + sourceDetails.join("; ");
       message = "Order saved. Food → kitchen · Drinks → bar.";
       break;
     }
@@ -630,6 +697,8 @@ export function applyCommand(
       }
       pulse = sale.payments.some((p) => p.method === "Cash" && p.amount > 0);
       action = "Settled " + sale.id;
+      const paidSources = lines.map((l) => sourceSummary(l, s.catalog.items)).filter(Boolean);
+      if (paidSources.length) action += " · Source bottles: " + paidSources.join("; ");
       message =
         "Payment recorded." +
         (c.method === "Cash" ? " Change " + round(c.tender - total.total) : "");

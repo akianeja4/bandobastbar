@@ -81,7 +81,13 @@ describe("Parcel takeaway", () => {
   it("uses independent Parcel rates without dine-in multiplier or happy-hour discount", () => {
     const r = applyCommand(setup(), add(), actor, time, () => "line");
     expect(r.snapshot.register.tables.find((t) => t.id === "PARCEL")?.lines[0]?.price).toBe(180);
-    const dineIn = applyCommand(setup(), { ...add(), table: "T1" }, actor, time, () => "line");
+    const dineIn = applyCommand(
+      setup(),
+      { ...add(), table: "T1", sources: { bar: 2000 } },
+      actor,
+      time,
+      () => "line",
+    );
     expect(dineIn.snapshot.register.tables.find((t) => t.id === "T1")?.lines[0]?.price).toBe(100);
   });
   it.each([90, 180, 750])(

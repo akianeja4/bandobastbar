@@ -184,6 +184,7 @@ describe("Offline access and commands", () => {
       revision: 1,
       table: "T1",
       itemId: "bar",
+      sources: { bar: 1000 },
       variant: 0,
       note: "",
     });

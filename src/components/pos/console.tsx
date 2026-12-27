@@ -71,6 +71,8 @@ import {
   type Line,
   type State,
   type Sale,
+  sourceSummary,
+  requiredSources,
 } from "@/lib/pos";
 import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
 import { setupOfflineShell } from "@/lib/offline";
@@ -107,6 +109,9 @@ import {
   openSummary,
   type BottleCounts,
   sizeName,
+  remainingFor,
+  type PouringSize,
+  pouringSizes,
 } from "@/lib/bottle-stock";
 import { BottleInventory, bottleSheetRows } from "./bottle-inventory";
 const isLowStock = (i: Item) =>
@@ -218,6 +223,66 @@ function Choice({
     </label>
   );
 }
+function SourceChoices({
+  item,
+  items,
+  sources,
+  onChange,
+  line,
+}: {
+  item: Item | null;
+  items: Item[];
+  sources: Record<string, PouringSize>;
+  onChange: (sources: Record<string, PouringSize>) => void;
+  line?: Line;
+}) {
+  if (!item) return null;
+  const ingredients = line
+    ? requiredSources(item, items, line.ml, line.unit)
+    : items.filter((i) =>
+        item.variants.some((v) =>
+          requiredSources(item, items, v.ml, v.label).some((ingredient) => ingredient.id === i.id),
+        ),
+      );
+  if (!ingredients.length) return null;
+  return (
+    <>
+      {ingredients.map((ingredient) => {
+        const b = ingredient.bottles;
+        const available = b
+          ? pouringSizes.filter(
+              (size) =>
+                remainingFor(b, size) > 0 || b.sealed[String(size) as keyof BottleCounts] > 0,
+            )
+          : [];
+        return (
+          <div key={ingredient.id}>
+            <Choice
+              label={`Select Source Bottle · ${ingredient.name}`}
+              value={String(sources[ingredient.id] ?? "")}
+              onChange={(value) =>
+                onChange({ ...sources, [ingredient.id]: Number(value) as PouringSize })
+              }
+              options={available.map((size) => ({
+                value: String(size),
+                label: `${sizeName(size)} · ${remainingFor(b!, size) > 0 ? "Open bottle" : b!.sealed[String(size) as keyof BottleCounts] + " sealed btl"}`,
+              }))}
+            />
+            {!available.length && (
+              <p className="warning">
+                No source bottles available. Ask Admin to enter {ingredient.name}'s bottle counts.
+              </p>
+            )}
+          </div>
+        );
+      })}
+      <p className="fineprint">
+        Choose the bottle you are physically using. Stock uses only that size; a new sealed bottle
+        is counted when needed for the pour, never pre-opened after exhaustion.
+      </p>
+    </>
+  );
+}
 export function POSConsole({ view, onView }: { view: string; onView: (v: string) => void }) {
   const hydrated = useHydrated();
   const qc = useQueryClient();
@@ -233,6 +298,8 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All items");
   const [item, setItem] = useState<Item | null>(null);
+  const [sources, setSources] = useState<Record<string, PouringSize>>({});
+  const [sourceLine, setSourceLine] = useState<Line | null>(null);
   const [note, setNote] = useState("");
   const [customer, setCustomer] = useState("");
   const [tender, setTender] = useState("");
@@ -501,7 +568,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
       ...(catalog.settings.fssai ? ["FSSAI " + catalog.settings.fssai] : []),
       ...relevant.map(
         (l) =>
-          `${l.qty} × ${l.name} (${l.unit})${kind === "Tax Invoice" ? " " + money(l.price * l.qty) : ""}${l.note ? "\n  " + l.note : ""}`,
+          `${l.qty} × ${l.name} (${l.unit})${kind === "Tax Invoice" ? " " + money(l.price * l.qty) : ""}${sourceSummary(l, catalog.items) ? "\n  Source: " + sourceSummary(l, catalog.items) : ""}${l.note ? "\n  " + l.note : ""}`,
       ),
       ...(kind === "Tax Invoice"
         ? [
@@ -1347,6 +1414,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                           disabled={!can || busy}
                           onClick={() => {
                             setItem(i);
+                            setSources({});
                             setNote("");
                             setModal("variant");
                           }}
@@ -1418,7 +1486,15 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                   isAdmin={isAdmin}
                   busy={busy}
                   onOpen={(id, source) => send({ ...base, type: "openBottle", id, source })}
-                  onCheck={(id, pegs) => send({ ...base, type: "physicalBottle", id, pegs })}
+                  onCheck={(id, pegs, source) =>
+                    send({
+                      ...base,
+                      type: "physicalBottle",
+                      id,
+                      pegs,
+                      ...(source ? { source } : {}),
+                    })
+                  }
                 />
                 {catalog.items.length ? (
                   <div className="data-card inventory-card">
@@ -2092,6 +2168,27 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                             {l.unit} {l.sent > 0 && <span className="sent-label">· Sent</span>}
                           </small>
                           {l.note && <small>{l.note}</small>}
+                          {sourceSummary(l, catalog.items) && (
+                            <small>Source: {sourceSummary(l, catalog.items)}</small>
+                          )}
+                          {!l.sent &&
+                          catalog.items.some(
+                            (i) =>
+                              i.id === l.itemId &&
+                              requiredSources(i, catalog.items, l.ml, l.unit).length > 0,
+                          ) ? (
+                            <button
+                              className="text-btn"
+                              disabled={busy || !can}
+                              onClick={() => {
+                                setSourceLine(l);
+                                setSources(l.sources ?? {});
+                                setModal("sources");
+                              }}
+                            >
+                              Select Source Bottle
+                            </button>
+                          ) : null}
                         </div>
                       </div>
                       <div className="quantity">
@@ -2296,6 +2393,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 approval: "Account password approval",
                 variant: item?.name,
                 edit: "Menu & inventory editor",
+                sources: "Select Source Bottle",
                 categories: "Categories & tax slabs",
                 settings: "Business & hardware settings",
                 payment: "Settle payment",
@@ -2502,12 +2600,26 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
           )}
           {modal === "variant" && item && (
             <>
+              {selected !== "PARCEL" && (
+                <SourceChoices
+                  item={item}
+                  items={catalog.items}
+                  sources={sources}
+                  onChange={setSources}
+                />
+              )}
               <div className="variant-options">
                 {(selected === "PARCEL" ? (item.parcelVariants ?? []) : item.variants).map(
                   (v, i) => (
                     <button
                       key={i}
-                      disabled={busy}
+                      disabled={
+                        busy ||
+                        (selected !== "PARCEL" &&
+                          requiredSources(item, catalog.items, v.ml, v.label).some(
+                            (ingredient) => !sources[ingredient.id],
+                          ))
+                      }
                       onClick={() =>
                         send({
                           ...base,
@@ -2516,6 +2628,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                           itemId: item.id,
                           variant: i,
                           note,
+                          sources,
                         })
                       }
                     >
@@ -2547,6 +2660,32 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 ))}
               </div>
               <Field label="Kitchen / bar note" value={note} onChange={setNote} />
+            </>
+          )}
+          {modal === "sources" && sourceLine && (
+            <>
+              <SourceChoices
+                item={catalog.items.find((i) => i.id === sourceLine.itemId) ?? null}
+                items={catalog.items}
+                sources={sources}
+                onChange={setSources}
+                line={sourceLine}
+              />
+              <Btn
+                primary
+                disabled={busy}
+                onClick={() =>
+                  send({
+                    ...base,
+                    type: "lineSources",
+                    table: selected,
+                    lineId: sourceLine.id,
+                    sources,
+                  })
+                }
+              >
+                Save source bottles
+              </Btn>
             </>
           )}
           {modal === "edit" && item && (
@@ -3188,22 +3327,10 @@ function ItemEditor({
               />
             ))}
           </div>
-          <Choice
-            label="Pouring bottle source"
-            value={String(item.bottles?.source ?? 2000)}
-            onChange={(value) =>
-              change({
-                bottles: {
-                  ...(item.bottles ?? newBottleStock()),
-                  source: Number(value) as 1000 | 2000,
-                },
-              })
-            }
-            options={[
-              { value: "1000", label: "1L" },
-              { value: "2000", label: "2L" },
-            ]}
-          />
+          <p>
+            Pouring sources are selected by staff in the order item screen, not assigned
+            automatically here.
+          </p>
           <Choice
             label="Open bottle display"
             value={item.bottles?.display ?? "pegs"}

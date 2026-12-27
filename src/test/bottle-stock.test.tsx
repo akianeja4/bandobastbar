@@ -52,17 +52,17 @@ function setup() {
 }
 const uid = () => "id";
 describe("Bottle-wise stock rules", () => {
-  it("opens the next source immediately at exactly zero and clears the old physical check", () => {
+  it("does not open another bottle automatically at exactly zero", () => {
     const b = item().bottles!;
     b.source = 1000;
     openBottle(b, time);
     b.daily!.physicalPegs = 20;
     b.daily!.physicalSize = 1000;
     pour(b, 1000, time);
-    expect(b.open).toEqual({ size: 1000, remaining: 1000 });
-    expect(b.sealed["1000"]).toBe(0);
-    expect(b.daily!.opened["1000"]).toBe(2);
-    expect(b.daily!.physicalPegs).toBeNull();
+    expect(b.open).toEqual({ size: 1000, remaining: 0 });
+    expect(b.sealed["1000"]).toBe(1);
+    expect(b.daily!.opened["1000"]).toBe(1);
+    expect(b.daily!.physicalPegs).toBe(20);
   });
   it("restores a cancelled sealed bottle to its exact size with reconciled sold counts", () => {
     const b = item().bottles!;
@@ -317,6 +317,7 @@ describe("Bottle labels never use pouring stock", () => {
     const bar = item();
     bar.bottles!.open = { size: 2000, remaining: 840 };
     const peg = line(60, "60ml peg");
+    peg.sources = { bar: 2000 };
     peg.recipe = [];
     const result = stockAfter([bar], [peg], time);
     expect(result[0]?.bottles?.open?.remaining).toBe(780);

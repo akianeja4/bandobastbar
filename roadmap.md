@@ -37,3 +37,8 @@
 - [x] Strict 90ml/180ml/750ml liquor sales, sealed-stock deductions, receipts and offline replay.
 - [x] 108 tests; isolated offline rate editing/payment/bill navigation and real Admin Parcel/editor reads passed.
 - [ ] Enter actual Parcel rates and bottle counts through Admin; live payment/reconnect and physical printing remain owner/device checks.
+
+# Manual pouring source
+- [x] Explicit source selection in orders (90ml, 180ml, 750ml, 1L, 2L only), separate open balances by size, no automatic replacement after exhaustion.
+- [x] Source recorded in bills, audit, stock sheet and offline events; sealed sales unchanged.
+- [x] 125 tests and isolated browser selection/editing/BOT/offline payment checks passed; no live restaurant stock changed.

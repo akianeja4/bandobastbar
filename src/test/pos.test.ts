@@ -63,7 +63,15 @@ function setup() {
 function add(s = setup(), id = "liquor") {
   return applyCommand(
     s,
-    { type: "add", revision: s.revision, table: "T1", itemId: id, variant: 0, note: "" },
+    {
+      type: "add",
+      revision: s.revision,
+      table: "T1",
+      itemId: id,
+      variant: 0,
+      note: "",
+      sources: { liquor: 1000 },
+    },
     cashier,
     time,
     uid,
@@ -200,6 +208,7 @@ describe("Billing and stock", () => {
     sent: 0,
     note: "",
     recipe: [],
+    sources: { liquor: 1000 },
   };
   it("adds 5% food tax", () =>
     expect(totals([{ ...line, price: 100, qty: 2, tax: 5 }]).total).toBe(210));
@@ -237,7 +246,15 @@ describe("Billing and stock", () => {
       const nextAt = settledAt + 10 * 60000;
       const next = applyCommand(
         paid.snapshot,
-        { type: "add", revision: 0, table: "T1", itemId: "liquor", variant: 0, note: "" },
+        {
+          type: "add",
+          revision: 0,
+          table: "T1",
+          itemId: "liquor",
+          variant: 0,
+          note: "",
+          sources: { liquor: 1000 },
+        },
         cashier,
         nextAt,
         uid,

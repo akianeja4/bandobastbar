@@ -2,6 +2,23 @@ import { z } from "zod";
 
 export const bottleSizes = [90, 180, 375, 750, 1000, 2000] as const;
 export type BottleSize = (typeof bottleSizes)[number];
+export const bottleSizeSchema = z.union([
+  z.literal(90),
+  z.literal(180),
+  z.literal(375),
+  z.literal(750),
+  z.literal(1000),
+  z.literal(2000),
+]);
+export const pouringSizes = [90, 180, 750, 1000, 2000] as const;
+export type PouringSize = (typeof pouringSizes)[number];
+export const pouringSizeSchema = z.union([
+  z.literal(90),
+  z.literal(180),
+  z.literal(750),
+  z.literal(1000),
+  z.literal(2000),
+]);
 export const sizeName = (size: number) => (size >= 1000 ? `${size / 1000}L` : `${size}ml`);
 const count = z.number().int().min(0).max(1000000);
 export const countsSchema = z.object({
@@ -23,11 +40,12 @@ export const emptyCounts = (): BottleCounts => ({
 });
 export const bottleSchema = z.object({
   sealed: countsSchema,
-  source: z.union([z.literal(1000), z.literal(2000)]),
+  source: bottleSizeSchema,
+  opened: z.record(z.string(), z.number().finite().min(0).max(2000)).optional(),
   display: z.enum(["pegs", "levels"]),
   open: z
     .object({
-      size: z.union([z.literal(1000), z.literal(2000)]),
+      size: bottleSizeSchema,
       remaining: z.number().finite().min(0).max(2000),
     })
     .nullable(),
@@ -47,7 +65,7 @@ export const bottleSchema = z.object({
       }),
       openingOpen: z.string(),
       physicalPegs: z.number().finite().min(0).nullable(),
-      physicalSize: z.union([z.literal(1000), z.literal(2000)]).nullable(),
+      physicalSize: bottleSizeSchema.nullable(),
     })
     .optional(),
 });
@@ -60,7 +78,33 @@ export const newBottleStock = (): BottleStock => ({
 });
 export const stockDay = (time: number) =>
   new Date(time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-export function openSummary(b: BottleStock, display = b.display) {
+export function remainingFor(b: BottleStock, size: BottleSize) {
+  return b.open?.size === size ? b.open.remaining : (b.opened?.[String(size)] ?? 0);
+}
+export function chooseSource(b: BottleStock, size: BottleSize) {
+  if (!pouringSizes.includes(size as (typeof pouringSizes)[number]))
+    throw Error(
+      "Pouring sources must be 90ml, 180ml, 750ml, 1L or 2L; 375ml is sealed-sale stock only.",
+    );
+  if (b.open) b.opened = { ...b.opened, [String(b.open.size)]: b.open.remaining };
+  b.source = size;
+  const remaining = b.opened?.[String(size)];
+  b.open = remaining === undefined ? null : { size, remaining };
+}
+export function openSummary(b: BottleStock, display = b.display): string {
+  const others = bottleSizes.filter((size) => size !== b.open?.size && remainingFor(b, size) > 0);
+  if (others.length)
+    return [
+      b.open ? openSummary({ ...b, opened: {} }, display) : "",
+      ...others.map((size) =>
+        openSummary(
+          { ...b, opened: {}, open: { size, remaining: remainingFor(b, size) } },
+          display,
+        ),
+      ),
+    ]
+      .filter(Boolean)
+      .join(" | ");
   if (!b.open) return "No open bottle";
   const fraction = b.open.remaining / b.open.size;
   const level =
@@ -93,6 +137,7 @@ export function openBottle(b: BottleStock, time: number) {
   day.physicalPegs = null;
   day.physicalSize = null;
   b.open = { size: b.source, remaining: b.source };
+  b.opened = { ...b.opened, [String(b.source)]: b.source };
 }
 export function pour(b: BottleStock, amount: number, time: number) {
   if (amount <= 0) return; // A served peg cannot be returned to a sealed bottle.
@@ -103,9 +148,7 @@ export function pour(b: BottleStock, amount: number, time: number) {
     b.open!.remaining = Math.round((b.open!.remaining - used) * 100) / 100;
     amount = Math.round((amount - used) * 100) / 100;
   }
-  // Replenish immediately on exhaustion if another source bottle is available.
-  if (b.open?.remaining === 0 && b.sealed[String(b.source) as keyof BottleCounts] > 0)
-    openBottle(b, time);
+  if (b.open) b.opened = { ...b.opened, [String(b.open.size)]: b.open.remaining };
 }
 export function sellBottle(b: BottleStock, size: number, qty: number, time: number) {
   if (!bottleSizes.includes(size as BottleSize) || !Number.isInteger(qty))
