@@ -1441,6 +1441,59 @@ h1 {
   margin-top: 12px;
   border-top: 1px dashed var(--border);
 }
+.open-bottle-entry {
+  margin-top: 12px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+.open-bottle-entry > summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 650;
+}
+.open-bottle-entry > p {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.open-bottle-entry .modifier-options button {
+  min-height: 48px;
+  padding: 10px 12px;
+}
+.open-bottle-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.open-bottle-form .btn {
+  min-height: 48px;
+  margin-bottom: 7px;
+  white-space: nowrap;
+}
+.open-bottle-status {
+  display: block;
+  margin-bottom: 12px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.7;
+}
+@media (max-width: 600px) {
+  .open-bottle-form {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .open-bottle-form .btn {
+    width: 100%;
+    margin-bottom: 12px;
+  }
+}
 .stock-details {
   border: 1px solid var(--border);
   border-radius: 10px;

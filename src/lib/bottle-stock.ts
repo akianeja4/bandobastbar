@@ -125,19 +125,22 @@ export function dailyStock(b: BottleStock, time: number) {
     };
   return b.daily!;
 }
-export function openBottle(b: BottleStock, time: number) {
+export function openBottle(b: BottleStock, time: number, pegs?: number) {
   if (b.open && b.open.remaining > 0)
     throw Error("Finish the current open bottle before opening another.");
+  const remaining = pegs === undefined ? b.source : Math.round(pegs * 30 * 100) / 100;
+  if (pegs !== undefined && (!Number.isFinite(pegs) || pegs <= 0 || remaining > b.source))
+    throw Error("Remaining pegs must be greater than zero and fit inside the selected bottle.");
   const day = dailyStock(b, time);
   const key = String(b.source) as keyof BottleCounts;
   if (b.sealed[key] < 1)
     throw Error(`Insufficient sealed ${sizeName(b.source)} bottles for pouring.`);
   b.sealed[key] -= 1;
   day.opened[key] += 1;
-  day.physicalPegs = null;
-  day.physicalSize = null;
-  b.open = { size: b.source, remaining: b.source };
-  b.opened = { ...b.opened, [String(b.source)]: b.source };
+  day.physicalPegs = pegs ?? null;
+  day.physicalSize = pegs === undefined ? null : b.source;
+  b.open = { size: b.source, remaining };
+  b.opened = { ...b.opened, [String(b.source)]: remaining };
 }
 export function pour(b: BottleStock, amount: number, time: number) {
   if (amount <= 0) return; // A served peg cannot be returned to a sealed bottle.

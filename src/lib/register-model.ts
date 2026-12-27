@@ -7,6 +7,7 @@ import {
   dailyStock,
   openBottle,
   openSummary,
+  sizeName,
   stockDay,
   bottleSizeSchema,
   chooseSource,
@@ -185,6 +186,7 @@ export const commandSchema = z.discriminatedUnion("type", [
     type: z.literal("openBottle"),
     id: z.string(),
     source: pouringSizeSchema,
+    pegs: finite.gt(0).max(2000 / 30).optional(),
   }),
   z.object({
     ...base,
@@ -610,8 +612,12 @@ export function applyCommand(
       if (!item || item.unit !== "ml" || !item.bottles)
         throw Error("Configure this liquor item's bottle stock first.");
       chooseSource(item.bottles, c.source);
-      openBottle(item.bottles, time);
-      action = `Opened pouring bottle: ${item.name} · ${openSummary(item.bottles)}`;
+      openBottle(item.bottles, time, c.pegs);
+      action =
+        c.pegs === undefined
+          ? `Opened pouring bottle: ${item.name} · ${openSummary(item.bottles)}`
+          : `Added open bottle: ${item.name} · ${sizeName(c.source)} · ${c.pegs} pegs of 30ml`;
+      if (c.pegs !== undefined) message = "Open bottle saved with its remaining pegs.";
       break;
     }
     case "physicalBottle": {

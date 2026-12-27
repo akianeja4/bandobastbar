@@ -66,3 +66,7 @@
 
 - [x] 175 tests and browser checks passed for live Admin screens/report reads, isolated offline stock/member edits, payments, receipts and Manager read-only permissions.
 - [ ] Live membership/stock writes and prepared-device reconnect await owner use; verification did not alter real stock or add real members.
+
+# Measured open bottles and sales reset
+- [ ] Add Admin entry for open bottles by pouring size and remaining 30ml pegs, including offline replay and reconciliation.
+- [ ] Remove all sales records through the current point without changing menu, members, current stock or audit history.

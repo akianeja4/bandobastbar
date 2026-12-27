@@ -108,6 +108,63 @@ describe("Bottle-wise stock rules", () => {
     expect(b.sealed["2000"]).toBe(2);
     expect(() => openBottle(b, time)).toThrow("Finish");
   });
+  it("adds a measured open bottle with remaining 30ml pegs and daily reconciliation", () => {
+    const r = applyCommand(
+      setup(),
+      { type: "openBottle", revision: 0, id: "bar", source: 750, pegs: 12.5 },
+      admin,
+      time,
+      uid,
+    );
+    const b = r.snapshot.catalog.items[0]!.bottles!;
+    expect(b.sealed["750"]).toBe(3);
+    expect(b.open).toEqual({ size: 750, remaining: 375 });
+    expect(b.opened?.["750"]).toBe(375);
+    expect(b.daily?.opened["750"]).toBe(1);
+    expect(b.daily?.physicalPegs).toBe(12.5);
+    expect(b.daily?.physicalSize).toBe(750);
+    expect(r.action).toContain("12.5 pegs of 30ml");
+    expect(() =>
+      applyCommand(
+        r.snapshot,
+        { type: "openBottle", revision: 0, id: "bar", source: 750, pegs: 10 },
+        admin,
+        time,
+        uid,
+      ),
+    ).toThrow("Finish");
+  });
+  it("rejects measured open bottles that are empty, over capacity or unsealed", () => {
+    expect(
+      commandSchema.safeParse({
+        type: "openBottle",
+        revision: 0,
+        id: "bar",
+        source: 750,
+        pegs: 0,
+      }).success,
+    ).toBe(false);
+    expect(() =>
+      applyCommand(
+        setup(),
+        { type: "openBottle", revision: 0, id: "bar", source: 750, pegs: 26 },
+        admin,
+        time,
+        uid,
+      ),
+    ).toThrow("fit inside");
+    const s = setup();
+    s.catalog.items[0]!.bottles!.sealed["750"] = 0;
+    expect(() =>
+      applyCommand(
+        s,
+        { type: "openBottle", revision: 0, id: "bar", source: 750, pegs: 10 },
+        admin,
+        time,
+        uid,
+      ),
+    ).toThrow("Insufficient");
+  });
   it("does not fall back to 750ml when source bottles run out", () => {
     const b = item().bottles!;
     b.sealed["2000"] = 0;

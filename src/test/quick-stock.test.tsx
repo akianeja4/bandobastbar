@@ -133,6 +133,7 @@ describe("Inline stock updates", () => {
         onSearch={() => {}}
         onEdit={() => {}}
         onSave={save}
+        onOpen={vi.fn()}
       />,
     );
     const input = screen.getByRole("spinbutton", { name: "Test whisky 90ml stock" });
@@ -147,5 +148,32 @@ describe("Inline stock updates", () => {
       expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled(),
     );
     expect(save.mock.calls[1]![0][0].sealed["90"]).toBe(5);
+  });
+  it("keeps a measured open-bottle entry after failure and submits its size and pegs", async () => {
+    const stock = item();
+    stock.bottles!.sealed["750"] = 2;
+    const open = vi.fn().mockRejectedValueOnce(Error("Cloud save failed")).mockResolvedValueOnce({});
+    render(
+      <QuickStock
+        items={[stock]}
+        isAdmin
+        busy={false}
+        online
+        search=""
+        onSearch={() => {}}
+        onEdit={() => {}}
+        onSave={vi.fn()}
+        onOpen={open}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "750ml", exact: true }));
+    const input = screen.getByRole("spinbutton", { name: "Test whisky remaining pegs" });
+    fireEvent.change(input, { target: { value: "12.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add open bottle", exact: true }));
+    await screen.findByText(/Cloud save failed/);
+    expect(input).toHaveValue(12.5);
+    fireEvent.click(screen.getByRole("button", { name: "Add open bottle", exact: true }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(open.mock.calls[1]).toEqual(["bar", 750, 12.5]);
   });
 });

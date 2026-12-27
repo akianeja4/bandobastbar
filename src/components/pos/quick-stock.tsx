@@ -1,12 +1,118 @@
 import { useState } from "react";
 import { Search, Minus, Plus, Check, LockKeyhole } from "lucide-react";
-import { bottleSizes, sizeName, openSummary, type BottleCounts } from "@/lib/bottle-stock";
+import {
+  bottleSizes,
+  sizeName,
+  openSummary,
+  pouringSizes,
+  remainingFor,
+  type BottleCounts,
+  type PouringSize,
+} from "@/lib/bottle-stock";
 import type { Item } from "@/lib/pos";
 import type { Command } from "@/lib/register-model";
 
 type Change = Extract<Command, { type: "stockCounts" }>["changes"][number];
 type Draft = { before: BottleCounts | number; values: Record<string, string> };
 const keyFor = (size: number) => String(size) as keyof BottleCounts;
+
+function OpenBottleEntry({
+  item,
+  busy,
+  onOpen,
+}: {
+  item: Item;
+  busy: boolean;
+  onOpen: (id: string, source: PouringSize, pegs: number) => Promise<unknown>;
+}) {
+  const b = item.bottles!;
+  const [source, setSource] = useState<PouringSize>(b.source === 375 ? 2000 : b.source);
+  const [pegs, setPegs] = useState("");
+  const [error, setError] = useState("");
+  const amount = Number(pegs);
+  const current = remainingFor(b, source);
+  const sealed = b.sealed[keyFor(source)];
+  const valid =
+    pegs.trim() !== "" && Number.isFinite(amount) && amount > 0 && amount * 30 <= source;
+  async function add() {
+    if (!valid || current > 0 || sealed < 1) return;
+    setError("");
+    try {
+      await onOpen(item.id, source, amount);
+      setPegs("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The open bottle was not saved.");
+    }
+  }
+  return (
+    <details className="open-bottle-entry">
+      <summary>Add open bottle with remaining pegs</summary>
+      <p>
+        Move one sealed bottle into open stock and enter what is actually left. Pegs are measured
+        as 30ml; half pegs are allowed.
+      </p>
+      <div className="modifier-options" aria-label={`${item.name} open bottle size`}>
+        {pouringSizes.map((size) => (
+          <button
+            type="button"
+            key={size}
+            className={source === size ? "active" : ""}
+            aria-pressed={source === size}
+            onClick={() => {
+              setSource(size);
+              setError("");
+            }}
+          >
+            {sizeName(size)}
+          </button>
+        ))}
+      </div>
+      <div className="open-bottle-form">
+        <label className="field">
+          <span>Remaining pegs of 30ml</span>
+          <input
+            aria-label={`${item.name} remaining pegs`}
+            type="number"
+            inputMode="decimal"
+            min="0.5"
+            max={source / 30}
+            step="0.5"
+            value={pegs}
+            disabled={busy}
+            onChange={(e) => {
+              setPegs(e.target.value);
+              setError("");
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy || !valid || current > 0 || sealed < 1}
+          onClick={() => void add()}
+        >
+          Add open bottle
+        </button>
+      </div>
+      <small className="open-bottle-status">
+        {sealed} sealed {sizeName(source)} bottle{sealed === 1 ? "" : "s"} available.
+        {current > 0 ? ` An open ${sizeName(source)} bottle already has ${current}ml left.` : ""}
+      </small>
+      {current > 0 && (
+        <p className="warning">
+          Finish or physically check the existing {sizeName(source)} bottle before adding another
+          of this size.
+        </p>
+      )}
+      {sealed < 1 && <p className="warning">No sealed {sizeName(source)} bottle is available.</p>}
+      {error && (
+        <p className="warning" role="alert">
+          {error} Your entry has been kept.
+        </p>
+      )}
+    </details>
+  );
+}
 
 export function QuickStock({
   items,
@@ -16,6 +122,7 @@ export function QuickStock({
   search,
   onSearch,
   onSave,
+  onOpen,
   onEdit,
 }: {
   items: Item[];
@@ -25,6 +132,7 @@ export function QuickStock({
   search: string;
   onSearch: (value: string) => void;
   onSave: (changes: Change[]) => Promise<unknown>;
+  onOpen: (id: string, source: PouringSize, pegs: number) => Promise<unknown>;
   onEdit: (item: Item) => void;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -244,6 +352,9 @@ export function QuickStock({
             </div>
           )}
           {item.bottles && <p className="stock-open-balance">{openSummary(item.bottles)}</p>}
+          {isAdmin && item.bottles && (
+            <OpenBottleEntry item={item} busy={busy} onOpen={onOpen} />
+          )}
         </article>
       ))}
     </section>

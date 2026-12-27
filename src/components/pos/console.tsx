@@ -1598,6 +1598,14 @@ export function POSConsole({
                       throw Error("Sign in offline with an account prepared on this device.");
                     return mutation.mutateAsync({ ...base, type: "stockCounts", changes });
                   }}
+                  onOpen={async (id, source, pegs) => {
+                    if (!deviceReady || !can || !isAdmin)
+                      throw Error("Sign in as Admin to update stock.");
+                    if (conflictCount) throw Error("Resolve sync conflicts before saving stock.");
+                    if (!online && !localActor)
+                      throw Error("Sign in offline with an account prepared on this device.");
+                    return mutation.mutateAsync({ ...base, type: "openBottle", id, source, pegs });
+                  }}
                   onEdit={(i) => {
                     setItem(structuredClone(i));
                     setModal("edit");
