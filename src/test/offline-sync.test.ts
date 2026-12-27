@@ -167,6 +167,12 @@ describe("Verified Cloud replay", () => {
     expect(fake.state.revision).toBe(0);
     expect(fake.state.register.counterOwner).toBeNull();
   });
+  it("rejects Admin counter opening without a PIN-verified device lease", async () => {
+    fake.lease.pin_verified = false;
+    expect((await sync({} as any, a.id, await event())).status).toBe("rejected");
+    expect(fake.calls).toBe(0);
+    expect(fake.state.register.counterOwner).toBeNull();
+  });
   it("rejects altered payload signatures before any Cloud write", async () => {
     const e = await event();
     e.payload.command.revision = 9;

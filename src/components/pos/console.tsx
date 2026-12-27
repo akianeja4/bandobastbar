@@ -53,6 +53,7 @@ import {
   emptySnapshot,
   withParcel,
   privileged,
+  pinOnlyCounter,
   needsApproval,
   indiaDay,
   type Command,
@@ -768,7 +769,10 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
       setPassword("");
       setNotice("");
       setModal(
-        c.type === "counter" && !privileged(actor?.role ?? "pending", isAdmin) ? "pin" : "approval",
+        c.type === "counter" &&
+          (pinOnlyCounter(c) || !privileged(actor?.role ?? "pending", isAdmin))
+          ? "pin"
+          : "approval",
       );
     } else mutation.mutate(c);
   }
@@ -1227,7 +1231,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                           ? register.counterOwner === actor?.id
                             ? "Open · You are the operator"
                             : "Open · Another staff member is operating"
-                          : "Closed · Verify your account to open"}
+                          : "Closed · Enter your staff PIN to open"}
                       </p>
                     </div>
                     <Btn
@@ -2412,7 +2416,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
           </DialogTitle>
           <DialogDescription>
             {modal === "pin"
-              ? "Counter PIN plus account password verifies the signed-in staff member. The action is logged with exact server time."
+              ? pending && pinOnlyCounter(pending)
+                ? "Your four-digit staff PIN opens the counter or cash drawer. No account password is needed. The action is recorded under your name."
+                : "Counter PIN plus account password verifies the signed-in staff member. The action is logged with exact server time."
               : modal === "approval"
                 ? "Admin and Manager privileges require personal account password verification, not a four-digit PIN."
                 : "Bandobast · Protected Cloud register"}
@@ -2541,12 +2547,14 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     onChange={(v) => setPin(v.replace(/\D/g, "").slice(0, 4))}
                     type="password"
                   />
-                  <Field
-                    label="Your account password (12+ characters)"
-                    value={password}
-                    onChange={setPassword}
-                    type="password"
-                  />
+                  {pending && !pinOnlyCounter(pending) && (
+                    <Field
+                      label="Your account password (12+ characters)"
+                      value={password}
+                      onChange={setPassword}
+                      type="password"
+                    />
+                  )}
                   <div className="keypad">
                     {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "⌫"].map((k) => (
                       <button
@@ -2579,7 +2587,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 disabled={
                   busy ||
                   (modal === "pin"
-                    ? pin.length !== 4 || password.length < 12
+                    ? pin.length !== 4 ||
+                      !pending ||
+                      (!pinOnlyCounter(pending) && password.length < 12)
                     : password.length < 12)
                 }
                 onClick={() => {
@@ -2587,7 +2597,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     mutation.mutate({
                       ...pending,
                       ...(pending.type === "counter" ? { pin } : {}),
-                      ...(modal === "approval" || modal === "pin" ? { password } : {}),
+                      ...(!pinOnlyCounter(pending) ? { password } : {}),
                     });
                 }}
               >

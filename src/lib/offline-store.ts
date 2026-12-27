@@ -1,5 +1,5 @@
 import type { Actor, Snapshot, Command } from "./register-model";
-import { needsApproval } from "./register-model";
+import { needsApproval, pinOnlyCounter } from "./register-model";
 import type { Sale } from "./pos";
 import {
   canonical,
@@ -138,13 +138,13 @@ export async function invalidateOfflineAccess(userId: string) {
   // Keep all queued actions and working stock for reconciliation.
   window.dispatchEvent(new Event("pos-offline-changed"));
 }
-async function verifySecret(p: Prepared, password: string, pin?: string) {
+async function verifySecret(p: Prepared, password: string | null, pin?: string) {
   const key = "attempts:" + p.lease.actor.id;
   const attempts = await get<{ count: number; until: number }>("meta", key);
   if (attempts && attempts.count >= 5 && attempts.until > Date.now())
     throw Error("Too many offline attempts. Try again in 15 minutes.");
   if (
-    !(await matches(password, p.password)) ||
+    (password !== null && !(await matches(password, p.password))) ||
     (pin !== undefined && (!p.pin || !p.lease.pinVerified || !(await matches(pin, p.pin))))
   ) {
     await put("meta", key, {
@@ -152,7 +152,9 @@ async function verifySecret(p: Prepared, password: string, pin?: string) {
       until: Date.now() + 900000,
     });
     throw Error(
-      "Offline password or Counter PIN did not match. Prepare this account online first.",
+      password === null
+        ? "Offline Counter PIN did not match or is not prepared on this device. Prepare your PIN online first."
+        : "Offline password or Counter PIN did not match. Prepare this account online first.",
     );
   }
   await put("meta", key, { count: 0, until: 0 });
@@ -255,8 +257,9 @@ export async function offlineCommand(c: Command) {
     if (c.type === "counter" || needsApproval(c, w.snapshot))
       await verifySecret(
         p,
-        c.password ?? "",
-        c.type === "counter" && !p.lease.actor.isAdmin && p.lease.actor.role !== "manager"
+        pinOnlyCounter(c) ? null : (c.password ?? ""),
+        c.type === "counter" &&
+          (pinOnlyCounter(c) || (!p.lease.actor.isAdmin && p.lease.actor.role !== "manager"))
           ? c.pin
           : undefined,
       );

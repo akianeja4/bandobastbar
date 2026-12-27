@@ -42,3 +42,7 @@
 - [x] Explicit source selection in orders (90ml, 180ml, 750ml, 1L, 2L only), separate open balances by size, no automatic replacement after exhaustion.
 - [x] Source recorded in bills, audit, stock sheet and offline events; sealed sales unchanged.
 - [x] 125 tests and isolated browser selection/editing/BOT/offline payment checks passed; no live restaurant stock changed.
+
+# PIN-only counter and drawer opening
+- [x] Replace password prompts with verified staff PINs for counter and manual cash drawer opening, including online/offline paths.
+- [x] 141 tests and isolated browser checks cover PIN rejection, successful opening, and unchanged privileged password approvals. Physical drawer operation still requires restaurant hardware.

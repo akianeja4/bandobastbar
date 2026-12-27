@@ -10,7 +10,7 @@ import {
   type DeviceEvent,
   type SyncReceipt,
 } from "./offline-model";
-import type { Actor, Snapshot } from "./register-model";
+import { pinOnlyCounter, type Actor, type Snapshot } from "./register-model";
 import type { Sale } from "./pos";
 type Client = SupabaseClient<Database>;
 async function db() {
@@ -180,8 +180,7 @@ export async function sync(client: Client, id: string, e: DeviceEvent): Promise<
     }
     if (
       c.type === "counter" &&
-      !lease.actor.isAdmin &&
-      lease.actor.role !== "manager" &&
+      (pinOnlyCounter(c) || (!lease.actor.isAdmin && lease.actor.role !== "manager")) &&
       !lease.pinVerified
     ) {
       status = "rejected";

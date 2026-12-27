@@ -7,6 +7,7 @@ import {
   applyCommand,
   needsApproval,
   privileged,
+  pinOnlyCounter,
   indiaDay,
   withParcel,
   type Actor,
@@ -158,7 +159,8 @@ export async function execute(client: Client, id: string, c: Command) {
   }
   if (c.type === "counter") {
     if (a.role === "captain") throw Error("Captains cannot open the register or drawer.");
-    if (privileged(a.role, a.isAdmin)) await verifyPassword(a, c.password);
+    if (pinOnlyCounter(c)) await verifyPin(a, c.pin);
+    else if (privileged(a.role, a.isAdmin)) await verifyPassword(a, c.password);
     else {
       await verifyPassword(a, c.password);
       await verifyPin(a, c.pin);

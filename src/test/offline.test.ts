@@ -98,6 +98,36 @@ beforeEach(async () => {
   }
 });
 describe("Offline access and commands", () => {
+  it.each(["Opened Counter", "Manual Drawer Open"] as const)(
+    "verifies Admin PIN without a password for %s and strips credentials from events",
+    async (action) => {
+      await prepareCache(lease(), "a-long-test-password", "1234");
+      await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
+      await offlineLogin(a.email, "a-long-test-password");
+      await expect(
+        offlineCommand({ type: "counter", revision: 0, action, pin: "9999" }),
+      ).rejects.toThrow("did not match");
+      expect(
+        (await get<{ snapshot: ReturnType<typeof setup> }>("meta", "working"))?.snapshot.revision,
+      ).toBe(0);
+      const result = await offlineCommand({ type: "counter", revision: 0, action, pin: "1234" });
+      expect(result.counterAction).toBe(action);
+      expect(result.snapshot.revision).toBe(1);
+      if (action === "Opened Counter") expect(result.snapshot.register.counterOwner).toBe(a.id);
+      else expect(result.pulse).toBe(true);
+      const e = (await entries()).find((e) => e.action_type === action);
+      expect(e?.payload.command).toMatchObject({ pin: "" });
+      expect(e?.payload.command.password).toBeUndefined();
+    },
+  );
+  it("requires a prepared PIN for Admin drawer access, not just a cached password", async () => {
+    await prepareCache({ ...lease(), pinVerified: false }, "a-long-test-password");
+    await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
+    await offlineLogin(a.email, "a-long-test-password");
+    await expect(
+      offlineCommand({ type: "counter", revision: 0, action: "Manual Drawer Open", pin: "1234" }),
+    ).rejects.toThrow("did not match");
+  });
   it("invalidates changed staff access without removing queued actions or stock", async () => {
     await prepareCache(lease(), "a-long-test-password");
     await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
@@ -175,8 +205,7 @@ describe("Offline access and commands", () => {
       type: "counter",
       revision: 0,
       action: "Opened Counter",
-      pin: "",
-      password: "a-long-test-password",
+      pin: "1234",
     });
     expect(r.snapshot.register.counterOwner).toBe(a.id);
     await offlineCommand({

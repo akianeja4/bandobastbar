@@ -260,6 +260,8 @@ export function emptySnapshot(): Snapshot {
   };
 }
 export const privileged = (role: Role, isAdmin = false) => isAdmin || role === "manager";
+export const pinOnlyCounter = (c: Command) =>
+  c.type === "counter" && (c.action === "Opened Counter" || c.action === "Manual Drawer Open");
 export function needsApproval(c: Command, s: Snapshot) {
   const t = "table" in c ? s.register.tables.find((t) => t.id === c.table) : null;
   return (
