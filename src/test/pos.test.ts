@@ -393,7 +393,7 @@ describe("Billing and stock", () => {
       time,
       uid,
     );
-    expect(r.snapshot.register.tables).toHaveLength(13);
+    expect(r.snapshot.register.tables.filter((t) => t.id !== "PARCEL")).toHaveLength(13);
     expect(r.snapshot.register.tables[1]!.lines).toHaveLength(0);
     expect(r.snapshot.register.tables[2]!.lines).toHaveLength(1);
   });

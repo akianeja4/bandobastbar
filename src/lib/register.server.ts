@@ -8,6 +8,7 @@ import {
   needsApproval,
   privileged,
   indiaDay,
+  withParcel,
   type Actor,
   type Snapshot,
   type Command,
@@ -54,7 +55,7 @@ async function snapshot() {
     .eq("id", 1)
     .single();
   if (error || !data) throw Error("Could not load the Cloud till.");
-  return data as unknown as Snapshot;
+  return withParcel(data as unknown as Snapshot);
 }
 export async function verifyPassword(a: Actor, password?: string) {
   if (!password || password.length < 12)

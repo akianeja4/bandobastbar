@@ -51,6 +51,7 @@ import {
 } from "@/lib/register.functions";
 import {
   emptySnapshot,
+  withParcel,
   privileged,
   needsApproval,
   indiaDay,
@@ -116,6 +117,7 @@ const isLowStock = (i: Item) =>
 export const views = [
   "floor",
   "menu",
+  "parcel",
   "bills",
   "inventory",
   "reports",
@@ -126,6 +128,7 @@ export const views = [
 const labels = [
   "Floor & tables",
   "New order",
+  "Parcel",
   "Bills & tabs",
   "Inventory",
   "Reports",
@@ -136,6 +139,7 @@ const labels = [
 const icons = [
   LayoutGrid,
   UtensilsCrossed,
+  Package,
   ReceiptText,
   Package,
   ChartNoAxesCombined,
@@ -218,7 +222,11 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const hydrated = useHydrated();
   const qc = useQueryClient();
   const [signed, setSigned] = useState(false);
-  const [selected, setSelected] = useState("T1");
+  const [selected, setSelected] = useState(view === "parcel" ? "PARCEL" : "T1");
+  useEffect(() => {
+    if (view === "parcel") setSelected("PARCEL");
+    else if (view === "menu") setSelected((id) => (id === "PARCEL" ? "T1" : id));
+  }, [view]);
   const [modal, setModal] = useState("");
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("All tables");
@@ -298,7 +306,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const actor = data?.actor;
   const can = !!actor && actor.role !== "pending";
   const isAdmin = actor?.isAdmin === true;
-  const snapshot = data?.snapshot ?? emptySnapshot();
+  const snapshot = withParcel(data?.snapshot ?? emptySnapshot());
   const catalog = snapshot.catalog;
   const register = snapshot.register;
   const table = register.tables.find((t) => t.id === selected);
@@ -702,6 +710,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     setNotice("");
     setSearch("");
     setOffset(0);
+    if (v === "parcel") setSelected("PARCEL");
     onView(v);
   };
   function selectTable(id: string) {
@@ -712,7 +721,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     setSelected(id);
   }
   function newOrder() {
-    const t = register.tables.find((t) => t.id !== "COUNTER" && t.status === "available");
+    const t = register.tables.find((t) => /^T\d+$/.test(t.id) && t.status === "available");
     if (t) {
       setSelected(t.id);
       go("menu");
@@ -835,9 +844,10 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     setModal("edit");
   }
   const statusCounts = {
-    available: register.tables.filter((t) => t.id !== "COUNTER" && t.status === "available").length,
-    running: register.tables.filter((t) => t.id !== "COUNTER" && t.status === "running").length,
-    printed: register.tables.filter((t) => t.id !== "COUNTER" && t.status === "printed").length,
+    available: register.tables.filter((t) => /^T\d+$/.test(t.id) && t.status === "available")
+      .length,
+    running: register.tables.filter((t) => /^T\d+$/.test(t.id) && t.status === "running").length,
+    printed: register.tables.filter((t) => /^T\d+$/.test(t.id) && t.status === "printed").length,
   };
   const paymentLines =
     mode === "By item"
@@ -946,7 +956,19 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               >
                 <Icon size={21} />
                 <span>
-                  {["Floor", "Order", "Bills", "Stock", "Reports", "Cash", "Settings", "Admin"][i]}
+                  {
+                    [
+                      "Floor",
+                      "Order",
+                      "Parcel",
+                      "Bills",
+                      "Stock",
+                      "Reports",
+                      "Cash",
+                      "Settings",
+                      "Admin",
+                    ][i]
+                  }
                 </span>
               </button>
             );
@@ -1042,11 +1064,13 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     ? "One counter. Twelve tables. A smooth flow of service."
                     : view === "menu"
                       ? `Taking orders for ${tableName(selected)}`
-                      : view === "inventory"
-                        ? "Your menu, your rates. Start from a clean slate."
-                        : view === "admin"
-                          ? "Staff access and exact server-time counter records."
-                          : "Every order and every rupee, accounted for."}
+                      : view === "parcel"
+                        ? "Takeaway orders · Separate Parcel rates · Sealed 90ml, 180ml and 750ml liquor bottles only."
+                        : view === "inventory"
+                          ? "Your menu, your rates. Start from a clean slate."
+                          : view === "admin"
+                            ? "Staff access and exact server-time counter records."
+                            : "Every order and every rupee, accounted for."}
                 </p>
               </div>
               <div className="heading-actions">
@@ -1194,7 +1218,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     {register.tables
                       .filter(
                         (t) =>
-                          t.id !== "COUNTER" &&
+                          /^T\d+$/.test(t.id) &&
                           (filter === "All tables" ||
                             t.status ===
                               (
@@ -1267,22 +1291,26 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 </div>
               </>
             )}
-            {view === "menu" && (
+            {(view === "menu" || view === "parcel") && (
               <>
-                <div className="order-table-selector">
-                  {register.tables.map((t) => (
-                    <button
-                      key={t.id}
-                      className={selected === t.id ? "active" : ""}
-                      onClick={() => selectTable(t.id)}
-                    >
-                      {tableName(t.id)}
-                      {t.lines.length > 0 && (
-                        <small>{money(totals(t.lines, t.discount).total)}</small>
-                      )}
-                    </button>
-                  ))}
-                </div>
+                {view === "menu" && (
+                  <div className="order-table-selector">
+                    {register.tables
+                      .filter((t) => t.id !== "PARCEL")
+                      .map((t) => (
+                        <button
+                          key={t.id}
+                          className={selected === t.id ? "active" : ""}
+                          onClick={() => selectTable(t.id)}
+                        >
+                          {tableName(t.id)}
+                          {t.lines.length > 0 && (
+                            <small>{money(totals(t.lines, t.discount).total)}</small>
+                          )}
+                        </button>
+                      ))}
+                  </div>
+                )}
                 <div className="search-box menu-search">
                   <Search size={17} />
                   <input
@@ -1303,12 +1331,13 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     </button>
                   ))}
                 </div>
-                {catalog.items.length ? (
+                {catalog.items.some((i) => view !== "parcel" || i.parcelVariants?.length) ? (
                   <div className="menu-grid">
                     {catalog.items
                       .filter(
                         (i) =>
                           (category === "All items" || i.category === category) &&
+                          (view !== "parcel" || !!i.parcelVariants?.length) &&
                           i.name.toLowerCase().includes(search.toLowerCase()),
                       )
                       .map((i) => (
@@ -1329,10 +1358,16 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                           </span>
                           <strong>{i.name}</strong>
                           <small>
-                            {i.variants[0]?.label} · {i.tax}% {i.taxKind}
+                            {(view === "parcel" ? i.parcelVariants : i.variants)?.[0]?.label} ·{" "}
+                            {i.tax}% {i.taxKind}
                           </small>
                           <div>
-                            <b>{money(i.variants[0]?.price ?? i.price)}</b>
+                            <b>
+                              {money(
+                                (view === "parcel" ? i.parcelVariants : i.variants)?.[0]?.price ??
+                                  i.price,
+                              )}
+                            </b>
                             <span className={isLowStock(i) ? "low-text" : ""}>
                               {isLowStock(i) ? "Low stock" : "In stock"}
                             </span>
@@ -1343,8 +1378,14 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 ) : (
                   <div className="empty-state">
                     <UtensilsCrossed size={32} />
-                    <h2>No menu items yet</h2>
-                    <p>Admin can add categories and items in Inventory Manager.</p>
+                    <h2>
+                      {view === "parcel" ? "No Parcel items configured" : "No menu items yet"}
+                    </h2>
+                    <p>
+                      {view === "parcel"
+                        ? "Admin can open an item in Inventory Manager and configure Parcel Rates. Dine-in rates are never copied automatically."
+                        : "Admin can add categories and items in Inventory Manager."}
+                    </p>
                     <Btn onClick={() => go("inventory")}>Inventory Manager</Btn>
                   </div>
                 )}
@@ -1459,7 +1500,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                         <Btn
                           onClick={() => {
                             selectTable(t.id);
-                            go("menu");
+                            go(t.id === "PARCEL" ? "parcel" : "menu");
                           }}
                         >
                           View bill
@@ -2012,7 +2053,13 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                   : 0}{" "}
                 min
               </span>
-              <span>{selected === "COUNTER" ? "Counter Sale" : "Dine in"}</span>
+              <span>
+                {selected === "PARCEL"
+                  ? "Parcel / Takeaway"
+                  : selected === "COUNTER"
+                    ? "Counter Sale"
+                    : "Dine in"}
+              </span>
             </div>
             <div className="bill-order-tools">
               <button
@@ -2083,7 +2130,10 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       <strong>{money(l.price * l.qty)}</strong>
                     </div>
                   ))}
-                  <button className="add-items" onClick={() => go("menu")}>
+                  <button
+                    className="add-items"
+                    onClick={() => go(selected === "PARCEL" ? "parcel" : "menu")}
+                  >
                     <Plus size={17} /> Add more items
                   </button>
                 </>
@@ -2096,7 +2146,11 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       ? "Add the first item to start an order."
                       : "No menu items yet. Admin can add your real menu."}
                   </p>
-                  <Btn primary disabled={!can || !catalog.items.length} onClick={() => go("menu")}>
+                  <Btn
+                    primary
+                    disabled={!can || !catalog.items.length}
+                    onClick={() => go(selected === "PARCEL" ? "parcel" : "menu")}
+                  >
                     <Plus size={17} /> Add items
                   </Btn>
                 </div>
@@ -2449,26 +2503,28 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
           {modal === "variant" && item && (
             <>
               <div className="variant-options">
-                {item.variants.map((v, i) => (
-                  <button
-                    key={i}
-                    disabled={busy}
-                    onClick={() =>
-                      send({
-                        ...base,
-                        type: "add",
-                        table: selected,
-                        itemId: item.id,
-                        variant: i,
-                        note,
-                      })
-                    }
-                  >
-                    <b>{v.label}</b>
-                    <span>{money(v.price)}</span>
-                    <Plus size={16} />
-                  </button>
-                ))}
+                {(selected === "PARCEL" ? (item.parcelVariants ?? []) : item.variants).map(
+                  (v, i) => (
+                    <button
+                      key={i}
+                      disabled={busy}
+                      onClick={() =>
+                        send({
+                          ...base,
+                          type: "add",
+                          table: selected,
+                          itemId: item.id,
+                          variant: i,
+                          note,
+                        })
+                      }
+                    >
+                      <b>{v.label}</b>
+                      <span>{money(v.price)}</span>
+                      <Plus size={16} />
+                    </button>
+                  ),
+                )}
               </div>
               <div className="modifier-options">
                 {mods.map((m) => (
@@ -2801,7 +2857,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
             <>
               <div className="operation-targets">
                 {register.tables
-                  .filter((t) => t.id !== selected)
+                  .filter((t) => t.id !== selected && t.id !== "PARCEL" && selected !== "PARCEL")
                   .map((t) => (
                     <button
                       key={t.id}
@@ -3049,6 +3105,8 @@ function ItemEditor({
   busy: boolean;
 }) {
   const change = (p: Partial<Item>) => setItem({ ...item, ...p });
+  const [rateMode, setRateMode] = useState("Dine-In Rates");
+  const parcelVariants = item.parcelVariants ?? [];
   return (
     <div className="form-grid">
       <Field label="Item name" value={item.name} onChange={(v) => change({ name: v })} />
@@ -3195,77 +3253,154 @@ function ItemEditor({
         </div>
       )}
       <h3>Measures & selling rates</h3>
-      <div className="heading-actions">
-        <Btn
-          onClick={() =>
-            change({
-              unit: "ml",
-              bottles: item.bottles ?? newBottleStock(),
-              variants: [30, 60, ...bottleSizes].map((ml) => ({
-                label: ml <= 60 ? ml + "ml peg" : sizeName(ml) + " bottle",
-                price: 0,
-                ml,
-              })),
-            })
-          }
-        >
-          Add bar measures
-        </Btn>
-        <Btn
-          onClick={() =>
-            change({
-              variants: [
-                { label: "Half", price: 0, ml: 0 },
-                { label: "Full", price: 0, ml: 0 },
-              ],
-            })
-          }
-        >
-          Half / Full
-        </Btn>
+      <div className="modifier-options">
+        {["Dine-In Rates", "Parcel Rates"].map((label) => (
+          <button
+            key={label}
+            className={rateMode === label ? "active" : ""}
+            onClick={() => setRateMode(label)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-      {item.variants.map((v, n) => (
-        <div className="variant-edit" key={n}>
-          <Field
-            label="Measure"
-            value={v.label}
-            onChange={(label) =>
-              change({ variants: item.variants.map((x, i) => (i === n ? { ...x, label } : x)) })
-            }
-          />
-          <Field
-            label="Selling price"
-            value={v.price}
-            type="number"
-            onChange={(p) =>
+      {rateMode === "Parcel Rates" ? (
+        <>
+          <p className="fineprint">
+            Only configured Parcel measures appear in the takeaway menu. Liquor uses sealed 90ml,
+            180ml and 750ml bottles; rates stay separate from dine-in and happy-hour pricing.
+          </p>
+          <Btn
+            onClick={() =>
               change({
-                variants: item.variants.map((x, i) => (i === n ? { ...x, price: Number(p) } : x)),
+                parcelVariants:
+                  item.unit === "ml"
+                    ? [90, 180, 750].map(
+                        (ml) =>
+                          parcelVariants.find((v) => v.ml === ml) ?? {
+                            label: `${ml}ml bottle`,
+                            ml,
+                            price: 0,
+                          },
+                      )
+                    : item.variants.map((v) => ({
+                        ...v,
+                        price: parcelVariants.find((p) => p.label === v.label)?.price ?? 0,
+                      })),
               })
             }
-          />
-          <div>
-            <Field
-              label="Measure size (ml)"
-              value={v.ml}
-              type="number"
-              onChange={(p) =>
+          >
+            {item.unit === "ml" ? "Configure 90ml / 180ml / 750ml" : "Configure Parcel measures"}
+          </Btn>
+          {parcelVariants.map((v, n) => (
+            <div className="form-two" key={n}>
+              <Field
+                label={`Parcel ${v.label} price`}
+                type="number"
+                value={v.price}
+                onChange={(price) =>
+                  change({
+                    parcelVariants: parcelVariants.map((p, index) =>
+                      index === n ? { ...p, price: Number(price) } : p,
+                    ),
+                  })
+                }
+              />
+              <button
+                className="text-btn danger"
+                onClick={() =>
+                  change({ parcelVariants: parcelVariants.filter((_, index) => index !== n) })
+                }
+              >
+                Remove {v.label} from Parcel
+              </button>
+            </div>
+          ))}
+          <Btn disabled={!parcelVariants.length} onClick={() => change({ parcelVariants: [] })}>
+            Remove item from Parcel
+          </Btn>
+        </>
+      ) : (
+        <>
+          <div className="heading-actions">
+            <Btn
+              onClick={() =>
                 change({
-                  variants: item.variants.map((x, i) => (i === n ? { ...x, ml: Number(p) } : x)),
+                  unit: "ml",
+                  bottles: item.bottles ?? newBottleStock(),
+                  variants: [30, 60, ...bottleSizes].map((ml) => ({
+                    label: ml <= 60 ? ml + "ml peg" : sizeName(ml) + " bottle",
+                    price: 0,
+                    ml,
+                  })),
                 })
               }
-            />
-            <button
-              className="text-btn danger"
-              onClick={() => change({ variants: item.variants.filter((_, i) => i !== n) })}
             >
-              Remove
-            </button>
+              Add bar measures
+            </Btn>
+            <Btn
+              onClick={() =>
+                change({
+                  variants: [
+                    { label: "Half", price: 0, ml: 0 },
+                    { label: "Full", price: 0, ml: 0 },
+                  ],
+                })
+              }
+            >
+              Half / Full
+            </Btn>
           </div>
-        </div>
-      ))}
-      <Btn onClick={() => change({ variants: [...item.variants, { label: "", price: 0, ml: 0 }] })}>
-        Add variant
-      </Btn>
+          {item.variants.map((v, n) => (
+            <div className="variant-edit" key={n}>
+              <Field
+                label="Measure"
+                value={v.label}
+                onChange={(label) =>
+                  change({ variants: item.variants.map((x, i) => (i === n ? { ...x, label } : x)) })
+                }
+              />
+              <Field
+                label="Selling price"
+                value={v.price}
+                type="number"
+                onChange={(p) =>
+                  change({
+                    variants: item.variants.map((x, i) =>
+                      i === n ? { ...x, price: Number(p) } : x,
+                    ),
+                  })
+                }
+              />
+              <div>
+                <Field
+                  label="Measure size (ml)"
+                  value={v.ml}
+                  type="number"
+                  onChange={(p) =>
+                    change({
+                      variants: item.variants.map((x, i) =>
+                        i === n ? { ...x, ml: Number(p) } : x,
+                      ),
+                    })
+                  }
+                />
+                <button
+                  className="text-btn danger"
+                  onClick={() => change({ variants: item.variants.filter((_, i) => i !== n) })}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+          <Btn
+            onClick={() => change({ variants: [...item.variants, { label: "", price: 0, ml: 0 }] })}
+          >
+            Add variant
+          </Btn>
+        </>
+      )}
       <h3>Recipe stock deduction</h3>
       <p className="fineprint">
         Bottle sales use sealed counts only; they never deduct open pouring stock or pouring

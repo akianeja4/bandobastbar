@@ -23,6 +23,7 @@ export type Item = {
   bottles?: BottleStock | undefined;
   low: number;
   variants: { label: string; price: number; ml: number }[];
+  parcelVariants?: { label: string; price: number; ml: number }[] | undefined;
   recipe: { id: string; amount: number }[];
 };
 export type Line = {
@@ -210,7 +211,7 @@ export function makeState(): State {
   };
 }
 export const tableName = (id: string) =>
-  id === "COUNTER" ? "Counter Sale" : "Table " + id.replace(/^T/, "");
+  id === "PARCEL" ? "Parcel" : id === "COUNTER" ? "Counter Sale" : "Table " + id.replace(/^T/, "");
 export function download(text: string, name: string, type = "text/csv;charset=utf-8") {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement("a");

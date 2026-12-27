@@ -31,3 +31,9 @@
 - [x] Atomic upsert/PIN updates, old-to-new audit and offline-lease revocation with actual errors.
 - [x] Staff refresh and local credential invalidation; 94 tests, real Admin directory/error checks and isolated success-response browser check.
 - [ ] Successful live role changes with a valid Admin password remain an owner check; Sarthak must create and confirm his account.
+
+# Parcel takeaway
+- [x] Dedicated navigation and separate Admin-configured menu/rates, without changing twelve tables or Counter Sale.
+- [x] Strict 90ml/180ml/750ml liquor sales, sealed-stock deductions, receipts and offline replay.
+- [x] 108 tests; isolated offline rate editing/payment/bill navigation and real Admin Parcel/editor reads passed.
+- [ ] Enter actual Parcel rates and bottle counts through Admin; live payment/reconnect and physical printing remain owner/device checks.

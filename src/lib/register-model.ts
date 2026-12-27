@@ -42,6 +42,10 @@ export const itemSchema = z.object({
     .min(1)
     .max(20),
   recipe: z.array(z.object({ id: z.string().min(1), amount: positive })).max(20),
+  parcelVariants: z
+    .array(z.object({ label: z.string().trim().min(1).max(30), price: positive, ml: positive }))
+    .max(20)
+    .optional(),
 });
 export const settingsSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -209,6 +213,28 @@ export const commandSchema = z.discriminatedUnion("type", [
   }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
+export function withParcel(snapshot: Snapshot): Snapshot {
+  if (snapshot.register.tables.some((t) => t.id === "PARCEL")) return snapshot;
+  return {
+    ...snapshot,
+    register: {
+      ...snapshot.register,
+      tables: [
+        ...snapshot.register.tables,
+        {
+          id: "PARCEL",
+          section: "Parcel",
+          seats: 0,
+          status: "available",
+          started: 0,
+          lines: [],
+          guest: "",
+          discount: 0,
+        },
+      ],
+    },
+  };
+}
 export function emptySnapshot(): Snapshot {
   const s = makeState();
   return {
@@ -240,7 +266,7 @@ export function applyCommand(
   uid: () => string,
   expectedCash = 0,
 ) {
-  const s = structuredClone(snapshot);
+  const s = structuredClone(withParcel(snapshot));
   let sale: Sale | null = null;
   let tickets: { kind: string; table: string; lines: Line[]; discount?: number }[] = [];
   let message = "Saved to Cloud.";
@@ -266,7 +292,7 @@ export function applyCommand(
   if (actor.role === "captain" && ["settle", "cash", "close", "counter"].includes(c.type))
     throw Error("Cashier, Manager or Admin access required.");
   const t = "table" in c ? s.register.tables.find((t) => t.id === c.table) : undefined;
-  if ("table" in c && !t) throw Error("Select one of the twelve tables or Counter Sale.");
+  if ("table" in c && !t) throw Error("Select one of the twelve tables, Counter Sale or Parcel.");
   if (t?.id === "COUNTER" && c.type !== "tableSettings" && s.register.counterOwner !== actor.id)
     throw Error("Open Counter Sale with your own account verification first.");
   const deduct = (ls: Line[]) => {
@@ -282,6 +308,13 @@ export function applyCommand(
     throw Error("Today has been closed. Start the next cash day tomorrow.");
   switch (c.type) {
     case "saveItem": {
+      const parcel = c.item.parcelVariants ?? [];
+      if (c.item.unit === "ml" && parcel.some((v) => ![90, 180, 750].includes(v.ml)))
+        throw Error("Parcel liquor supports sealed 90ml, 180ml and 750ml bottles only.");
+      if (
+        new Set(parcel.map((v) => (c.item.unit === "ml" ? v.ml : v.label))).size !== parcel.length
+      )
+        throw Error("Each Parcel measure must have only one rate.");
       if (c.item.unit === "ml" && c.item.variants.some((v) => v.ml <= 0))
         throw Error("Each liquor measure must specify ml deduction.");
       if (c.item.unit === "ml") {
@@ -412,17 +445,23 @@ export function applyCommand(
       if (!t) break;
       if (t.lines.length >= 200) throw Error("This order has reached its line limit.");
       const item = s.catalog.items.find((i) => i.id === c.itemId);
-      const v = item?.variants[c.variant];
+      const parcel = t.id === "PARCEL";
+      const v = parcel ? item?.parcelVariants?.[c.variant] : item?.variants[c.variant];
       if (!item || !v) throw Error("Menu item or variant no longer exists.");
+      if (parcel && item.unit === "ml" && ![90, 180, 750].includes(v.ml))
+        throw Error("Parcel liquor supports sealed 90ml, 180ml and 750ml bottles only.");
       if (item.unit === "ml") validateBottleMeasure(v.label, v.ml);
-      const price = rate(
-        v.price,
-        t.id === "COUNTER" ? "Counter Sale" : "Tables",
-        s.catalog.settings,
-        new Date(time),
-      );
+      const label = parcel && item.unit === "ml" ? `${v.ml}ml bottle` : v.label;
+      const price = parcel
+        ? v.price
+        : rate(
+            v.price,
+            t.id === "COUNTER" ? "Counter Sale" : "Tables",
+            s.catalog.settings,
+            new Date(time),
+          );
       const existing = t.lines.find(
-        (l) => l.itemId === item.id && l.unit === v.label && l.note === c.note && l.price === price,
+        (l) => l.itemId === item.id && l.unit === label && l.note === c.note && l.price === price,
       );
       if (existing) existing.qty += 1;
       else
@@ -433,13 +472,13 @@ export function applyCommand(
           kind: item.kind,
           qty: 1,
           price,
-          unit: v.label,
+          unit: label,
           ml: v.ml,
           tax: item.tax,
           inclusive: item.inclusive,
           sent: 0,
           note: c.note,
-          recipe: item.recipe,
+          recipe: parcel && item.unit === "ml" ? [] : item.recipe,
         });
       t.status = "running";
       t.started = t.started || time;
@@ -511,6 +550,8 @@ export function applyCommand(
       if (!t || t.id === c.target) throw Error("Choose a different destination.");
       const dest = s.register.tables.find((t) => t.id === c.target);
       if (!dest) throw Error("Invalid destination.");
+      if ((t.id === "PARCEL") !== (dest.id === "PARCEL"))
+        throw Error("Parcel has separate rates. Start a new order in the destination instead.");
       if (dest.id === "COUNTER" && s.register.counterOwner !== actor.id)
         throw Error("Open your counter before transferring into it.");
       if (!c.merge && dest.lines.length) throw Error("Transfer requires an empty destination.");
