@@ -3221,6 +3221,10 @@ function ItemEditor({
         Add variant
       </Btn>
       <h3>Recipe stock deduction</h3>
+      <p className="fineprint">
+        Bottle sales use sealed counts only; they never deduct open pouring stock or pouring
+        ingredients. Recipes apply to poured drinks.
+      </p>
       {item.recipe.map((r, n) => (
         <div className="form-two" key={n}>
           <Choice

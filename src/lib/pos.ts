@@ -1,4 +1,4 @@
-import { pour, sellBottle, type BottleStock } from "./bottle-stock";
+import { bottleSizes, pour, sellBottle, type BottleSize, type BottleStock } from "./bottle-stock";
 export type Category =
   | "Whisky"
   | "Beer"
@@ -115,6 +115,13 @@ export function totals(lines: Line[], discount = 0) {
     total: round(subtotal * factor + extra),
   };
 }
+export const bottleLabel = (label: string) => /\b(?:bottles?|btl)\b/i.test(label);
+export function validateBottleMeasure(label: string, ml: number) {
+  if (bottleLabel(label) && !bottleSizes.includes(ml as BottleSize))
+    throw Error(
+      "Bottle measures need an exact sealed size: 90ml, 180ml, 375ml, 750ml, 1L or 2L. They cannot use pouring stock.",
+    );
+}
 export function stockAfter(items: Item[], lines: Line[], time = Date.now()) {
   return items.map((i) => {
     if (i.unit === "ml") {
@@ -127,11 +134,17 @@ export function stockAfter(items: Item[], lines: Line[], time = Date.now()) {
       const bottles = structuredClone(i.bottles);
       for (const l of lines) {
         if (l.qty === 0) continue;
+        const sourceItem = items.find((item) => item.id === l.itemId);
+        const sealedSale =
+          bottleLabel(l.unit) ||
+          bottleLabel(sourceItem?.unit ?? "") ||
+          (sourceItem?.unit === "ml" && bottleSizes.includes(l.ml as BottleSize));
         if (l.itemId === i.id) {
-          if (l.ml === 30 || l.ml === 60) pour(bottles, l.ml * l.qty, time);
+          validateBottleMeasure(l.unit, l.ml);
+          if (!sealedSale && (l.ml === 30 || l.ml === 60)) pour(bottles, l.ml * l.qty, time);
           else sellBottle(bottles, l.ml, l.qty, time);
         }
-        for (const r of l.recipe.filter((r) => r.id === i.id))
+        for (const r of sealedSale ? [] : l.recipe.filter((r) => r.id === i.id))
           pour(bottles, r.amount * l.qty, time);
       }
       return { ...i, bottles };

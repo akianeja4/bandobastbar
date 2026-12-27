@@ -12,6 +12,7 @@ import {
   totals,
   round,
   stockAfter,
+  validateBottleMeasure,
   rate,
   tableName,
   type Item,
@@ -284,6 +285,7 @@ export function applyCommand(
       if (c.item.unit === "ml" && c.item.variants.some((v) => v.ml <= 0))
         throw Error("Each liquor measure must specify ml deduction.");
       if (c.item.unit === "ml") {
+        c.item.variants.forEach((v) => validateBottleMeasure(v.label, v.ml));
         if (!c.item.bottles) throw Error("Enter sealed bottle counts and choose a pouring source.");
         if (c.item.variants.some((v) => ![30, 60, ...bottleSizes].includes(v.ml)))
           throw Error("Use 30ml/60ml pegs or one of the six sealed bottle sizes.");
@@ -412,6 +414,7 @@ export function applyCommand(
       const item = s.catalog.items.find((i) => i.id === c.itemId);
       const v = item?.variants[c.variant];
       if (!item || !v) throw Error("Menu item or variant no longer exists.");
+      if (item.unit === "ml") validateBottleMeasure(v.label, v.ml);
       const price = rate(
         v.price,
         t.id === "COUNTER" ? "Counter Sale" : "Tables",

@@ -17,8 +17,11 @@
 - [ ] Royal Stag size-wise stock awaits actual counts; no legacy volume converted or real stock changed during checks.
 
 # Offline access and sample EOD
-- [ ] Isolated sample report with screen preview, 80mm/A4 print and CSV.
-- [ ] Prepared-device password/PIN verification, 24-hour expiry, working inventory and orders in IndexedDB.
-- [ ] Append-only signed local event queue, idempotent Cloud replay and Admin conflict review/export.
-- [ ] Guarded published offline app shell and reconnect status.
-- [ ] Tests and browser checks; published reopening and hardware remain device checks.
+- [x] Isolated sample report with screen preview, 80mm/A4 print and CSV.
+- [x] Prepared-device password/PIN verification, 24-hour expiry, working inventory and orders in IndexedDB.
+- [x] Append-only signed local event queue, idempotent Cloud replay and Admin conflict review/export.
+- [x] Guarded published offline app shell and reconnect status.
+- [x] 78 tests and isolated-device browser checks, plus Admin sample printing and downloads.
+- [ ] Published offline reopening, real staff preparation and end-to-end Cloud reconnect require publishing and owner account/device checks; physical drawer/printing requires hardware.
+
+- [x] Ensure bottle-labelled measures never deduct pouring stock, including recipe paths and offline replay.

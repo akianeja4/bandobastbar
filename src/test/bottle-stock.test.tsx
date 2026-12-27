@@ -6,13 +6,14 @@ import {
   openBottle,
   pour,
   sellBottle,
+  type BottleCounts,
   dailyStock,
   stockDay,
   openSummary,
 } from "../lib/bottle-stock";
 import { applyCommand, commandSchema, emptySnapshot, type Actor } from "../lib/register-model";
 import { BottleInventory, bottleSheetRows } from "../components/pos/bottle-inventory";
-import type { Item } from "../lib/pos";
+import { stockAfter, type Item, type Line } from "../lib/pos";
 const time = Date.parse("2026-12-26T10:00:00+05:30");
 const admin: Actor = {
   id: "owner",
@@ -240,5 +241,85 @@ describe("Bottle-wise stock rules", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save physical check · Real brand" }));
     expect(checked).toBe(14);
     expect(screen.getByRole("button", { name: "Open New Bottle · Real brand" })).toBeDisabled();
+  });
+});
+
+describe("Bottle labels never use pouring stock", () => {
+  const line = (ml: number, unit: string): Line => ({
+    id: "line",
+    itemId: "bar",
+    name: "Real brand",
+    kind: "drink",
+    qty: 1,
+    price: 500,
+    unit,
+    ml,
+    tax: 0,
+    inclusive: false,
+    sent: 0,
+    note: "",
+    recipe: [
+      { id: "bar", amount: 60 },
+      { id: "ingredient", amount: 30 },
+    ],
+  });
+  it.each(bottleSizes)(
+    "deducts only sealed %i bottles, not open or recipe pouring bottles",
+    (size) => {
+      const bar = item();
+      bar.bottles!.sealed[String(size) as keyof BottleCounts] = 3;
+      bar.bottles!.open = { size: 2000, remaining: 840 };
+      const ingredient = { ...item(), id: "ingredient" };
+      ingredient.bottles!.open = { size: 1000, remaining: 600 };
+      const result = stockAfter([bar, ingredient], [line(size, "Bottle")], time);
+      expect(result[0]?.bottles?.sealed[String(size) as keyof BottleCounts]).toBe(2);
+      expect(result[0]?.bottles?.open).toEqual({ size: 2000, remaining: 840 });
+      expect(result[1]?.bottles).toEqual(ingredient.bottles);
+    },
+  );
+  it.each(["Bottle", "60ml bottle", "60ml BTL"])(
+    "rejects %s with a peg-sized deduction rather than touching pouring stock",
+    (label) => {
+      const bar = item();
+      bar.bottles!.open = { size: 2000, remaining: 840 };
+      expect(() => stockAfter([bar], [line(60, label)], time)).toThrow("cannot use pouring stock");
+      expect(bar.bottles!.open.remaining).toBe(840);
+    },
+  );
+  it("rejects invalid bottle-labelled setup and existing menu ordering", () => {
+    const s = setup();
+    const bar = s.catalog.items[0]!;
+    bar.variants[0]!.label = "Bottle";
+    expect(() =>
+      applyCommand(s, { type: "saveItem", revision: 0, item: bar }, admin, time, uid),
+    ).toThrow("cannot use pouring stock");
+    expect(() =>
+      applyCommand(
+        s,
+        { type: "add", revision: 0, table: "T1", itemId: "bar", variant: 0, note: "" },
+        admin,
+        time,
+        uid,
+      ),
+    ).toThrow("cannot use pouring stock");
+  });
+  it("keeps bottle-unit products out of pouring recipe stock even with a generic measure label", () => {
+    const pouring = item();
+    pouring.bottles!.open = { size: 2000, remaining: 840 };
+    const product: Item = { ...item(), id: "product", unit: "bottle", stock: 5 };
+    const bottle = line(0, "Full");
+    bottle.itemId = "product";
+    const result = stockAfter([product, pouring], [bottle], time);
+    expect(result[0]?.stock).toBe(4);
+    expect(result[1]?.bottles).toEqual(pouring.bottles);
+  });
+  it("still deducts 60ml pegs from the pouring bottle", () => {
+    const bar = item();
+    bar.bottles!.open = { size: 2000, remaining: 840 };
+    const peg = line(60, "60ml peg");
+    peg.recipe = [];
+    const result = stockAfter([bar], [peg], time);
+    expect(result[0]?.bottles?.open?.remaining).toBe(780);
+    expect(result[0]?.bottles?.sealed).toEqual(bar.bottles!.sealed);
   });
 });
