@@ -150,7 +150,9 @@ export async function execute(client: Client, id: string, c: Command) {
       "openBottle",
       "physicalBottle",
       "clearLegacy",
+      "editOpen",
     ].includes(c.type) &&
+    !(c.type === "openBottle" && c.pegs === undefined) &&
     !a.isAdmin
   )
     throw Error("Only designated Admin accounts can change configuration.");

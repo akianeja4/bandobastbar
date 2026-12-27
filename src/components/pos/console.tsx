@@ -73,6 +73,7 @@ import {
   type Sale,
   sourceSummary,
   requiredSources,
+  bottleShortage,
 } from "@/lib/pos";
 import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
 import { setupOfflineShell } from "@/lib/offline";
@@ -795,6 +796,43 @@ export function POSConsole({
     onError: (e) => setNotice(e instanceof Error ? e.message : "Collection failed"),
   });
   const busy = mutation.isPending || staffMutation.isPending || dueMutation.isPending || syncing;
+  const [shortage, setShortage] = useState<{ command: Command; id: string } | null>(null);
+  function shortFor(c: Command) {
+    const { items } = snapshot.catalog;
+    const tables = snapshot.register.tables;
+    let added: Line | undefined;
+    if (c.type === "quantity" && c.delta === 1)
+      added = tables.find((t) => t.id === c.table)?.lines.find((l) => l.id === c.lineId);
+    else if (c.type === "add" && c.table !== "PARCEL") {
+      const found = items.find((i) => i.id === c.itemId);
+      const v = found?.variants[c.variant];
+      if (found && v)
+        added = { itemId: found.id, ml: v.ml, unit: v.label, recipe: found.recipe } as Line;
+    }
+    return (
+      added &&
+      bottleShortage(
+        items,
+        tables.flatMap((t) => t.lines),
+        added,
+      )
+    );
+  }
+  async function openAndAdd(source?: PouringSize) {
+    if (!shortage) return;
+    const { command, id } = shortage;
+    setShortage(null);
+    try {
+      let revision = command.revision;
+      if (source) {
+        const r = await mutation.mutateAsync({ revision, type: "openBottle", id, source });
+        revision = r.snapshot.revision;
+      }
+      await mutation.mutateAsync({ ...command, revision });
+    } catch {
+      // The mutation's onError already shows the reason to the cashier.
+    }
+  }
   function send(c: Command) {
     if (!deviceReady) {
       setNotice("Preparing device storage…");
@@ -813,6 +851,12 @@ export function POSConsole({
     if (!online && !localActor) {
       setNotice("Sign in offline with an account prepared on this device.");
       setModal("auth");
+      return;
+    }
+    const low = shortFor(c);
+    if (low) {
+      setModal("");
+      setShortage({ command: c, id: low.id });
       return;
     }
     if (c.type === "counter" || needsApproval(c, snapshot)) {
@@ -1627,6 +1671,9 @@ export function POSConsole({
                     isAdmin={isAdmin}
                     busy={busy}
                     onOpen={(id, source) => send({ ...base, type: "openBottle", id, source })}
+                    onEditOpen={(id, source, ml, reason) =>
+                      send({ ...base, type: "editOpen", id, source, ml, reason })
+                    }
                     onClear={(id) => send({ ...base, type: "clearLegacy", id })}
                     onCheck={(id, pegs, source) =>
                       send({
@@ -2598,6 +2645,37 @@ export function POSConsole({
           </button>
         </div>
       )}
+      <Dialog open={!!shortage} onOpenChange={(o) => !o && setShortage(null)}>
+        <DialogContent className="pos-dialog">
+          <DialogTitle>Open a new bottle</DialogTitle>
+          {(() => {
+            const low = catalog.items.find((i) => i.id === shortage?.id);
+            const b = low?.bottles;
+            if (!low || !b) return null;
+            const sizes = pouringSizes.filter(
+              (size) =>
+                b.sealed[String(size) as keyof BottleCounts] > 0 && remainingFor(b, size) < 60,
+            );
+            return (
+              <>
+                <DialogDescription>
+                  Not enough open {low.name} for this drink. {openSummary(b)}
+                </DialogDescription>
+                {[...sizes].reverse().map((size) => (
+                  <Btn key={size} primary disabled={busy} onClick={() => void openAndAdd(size)}>
+                    Open {sizeName(size)} and add drink
+                  </Btn>
+                ))}
+                {!sizes.length && <p className="warning">No sealed bottle can be opened now.</p>}
+                <Btn disabled={busy} onClick={() => void openAndAdd()}>
+                  Add drink without opening
+                </Btn>
+                <Btn onClick={() => setShortage(null)}>Cancel</Btn>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={!!modal}
         onOpenChange={(o) => {

@@ -116,7 +116,7 @@ export function OpenBottleButton({
       <button
         type="button"
         className="btn"
-        disabled={busy || open > 0 || sealed < 1}
+        disabled={busy || open >= 60 || sealed < 1}
         onClick={() => onOpen(item.id, source)}
       >
         Open Bottle
@@ -129,7 +129,65 @@ export function OpenBottleButton({
     </div>
   );
 }
-function OpenList({ item }: { item: Item }) {
+function EditOpen({
+  label,
+  ml,
+  busy,
+  onSave,
+}: {
+  label: string;
+  ml: number;
+  busy: boolean;
+  onSave: (ml: number, reason: string) => void;
+}) {
+  const [value, setValue] = useState("");
+  const [reason, setReason] = useState("");
+  return (
+    <details>
+      <summary>Edit quantity</summary>
+      <label className="field">
+        <span>Remaining ml (0 closes the bottle)</span>
+        <input
+          type="number"
+          min={0}
+          aria-label={`${label} remaining ml`}
+          placeholder={String(ml)}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </label>
+      <label className="field">
+        <span>Reason</span>
+        <input
+          aria-label={`${label} edit reason`}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        className="btn"
+        disabled={busy || value === "" || Number(value) < 0 || reason.trim().length < 3}
+        onClick={() => {
+          onSave(Number(value), reason.trim());
+          setValue("");
+          setReason("");
+        }}
+      >
+        Save quantity
+      </button>
+    </details>
+  );
+}
+function OpenList({
+  item,
+  busy,
+  onEdit,
+}: {
+  item: Item;
+  busy: boolean;
+  onEdit?: ((id: string, source: PouringSize, ml: number, reason: string) => void) | undefined;
+}) {
   const b = item.bottles!;
   return (
     <ul>
@@ -142,6 +200,14 @@ function OpenList({ item }: { item: Item }) {
               {sizeName(size)}: {remainingFor(b, size)}ml left
               {info &&
                 ` · opened ${new Date(info.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} by ${info.by}`}
+              {onEdit && (
+                <EditOpen
+                  label={`${item.name} ${sizeName(size)}`}
+                  ml={remainingFor(b, size)}
+                  busy={busy}
+                  onSave={(ml, reason) => onEdit(item.id, size, ml, reason)}
+                />
+              )}
             </li>
           );
         })}
@@ -237,8 +303,10 @@ export function BottleInventory({
   onOpen,
   onCheck,
   onClear,
+  onEditOpen,
 }: {
   onClear?: (id: string) => void;
+  onEditOpen?: (id: string, source: PouringSize, ml: number, reason: string) => void;
   items: Item[];
   isAdmin: boolean;
   busy: boolean;
@@ -297,7 +365,7 @@ export function BottleInventory({
                 <>
                   <p>{sealedSummary(item.bottles)}</p>
                   <p>{openSummary(item.bottles)}</p>
-                  <OpenList item={item} />
+                  <OpenList item={item} busy={busy} onEdit={isAdmin ? onEditOpen : undefined} />
                   <Legacy item={item} onClear={isAdmin ? onClear : undefined} busy={busy} />
                   {isAdmin && (
                     <BottleActions item={item} busy={busy} onOpen={onOpen} onCheck={onCheck} />

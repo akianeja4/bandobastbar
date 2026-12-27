@@ -2,6 +2,7 @@ import {
   bottleSizes,
   pouringSizes,
   defaultSource,
+  remainingFor,
   migrateBottles,
   chooseSource,
   pour,
@@ -323,4 +324,27 @@ export async function exportExcel(sales: Sale[]) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+/** The first liquor whose open bottles cannot cover this drink plus everything not yet served. */
+export function bottleShortage(items: Item[], pending: Line[], added: Line) {
+  const need = new Map<string, number>();
+  const used = new Set<string>();
+  for (const line of [...pending, { ...added, qty: 1, sent: 0 }]) {
+    const item = items.find((i) => i.id === line.itemId);
+    const qty = line.qty - line.sent;
+    if (!item || qty <= 0) continue;
+    for (const i of requiredSources(item, items, line.ml, line.unit)) {
+      const recipe = line.recipe.filter((r) => r.id === i.id).reduce((n, r) => n + r.amount, 0);
+      const direct = i.id === item.id && [30, 60].includes(line.ml) ? line.ml : 0;
+      need.set(i.id, (need.get(i.id) ?? 0) + (direct + recipe) * qty);
+      if (line.itemId === added.itemId && line.ml === added.ml) used.add(i.id);
+    }
+  }
+  return items.find((i) => {
+    const b = i.bottles;
+    if (!b || !used.has(i.id)) return false;
+    const open = pouringSizes.reduce((n, size) => n + remainingFor(b, size), 0);
+    return (need.get(i.id) ?? 0) > open;
+  });
 }

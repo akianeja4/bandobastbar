@@ -195,6 +195,14 @@ export const commandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     ...base,
+    type: z.literal("editOpen"),
+    id: z.string(),
+    source: pouringSizeSchema,
+    ml: z.number().min(0).max(2060),
+    reason: z.string().trim().min(3).max(200),
+  }),
+  z.object({
+    ...base,
     type: z.literal("clearLegacy"),
     id: z.string(),
   }),
@@ -375,8 +383,11 @@ export function applyCommand(
     "openBottle",
     "physicalBottle",
     "clearLegacy",
+    "editOpen",
   ].includes(c.type);
-  if (config && !actor.isAdmin)
+  // Any staff may open a full sealed bottle; measured (pegs) entries stay Admin-only.
+  const fullOpen = c.type === "openBottle" && c.pegs === undefined;
+  if (config && !fullOpen && !actor.isAdmin)
     throw Error("Only designated Admin accounts can edit the menu or settings.");
   if (needsApproval(c, s) && !privileged(actor.role, actor.isAdmin))
     throw Error("Manager or Admin approval required.");
@@ -639,6 +650,21 @@ export function applyCommand(
           ? `Opened pouring bottle: ${item.name} · ${openSummary(item.bottles)}`
           : `Added open bottle: ${item.name} · ${sizeName(c.source)} · ${c.pegs} pegs of 30ml`;
       if (c.pegs !== undefined) message = "Open bottle saved with its remaining pegs.";
+      break;
+    }
+    case "editOpen": {
+      const item = s.catalog.items.find((i) => i.id === c.id);
+      const b = item?.bottles;
+      const key = String(c.source) as "90" | "180" | "750" | "2000";
+      const before = b
+        ? (b.opened?.[key] ?? (b.open?.size === c.source ? b.open.remaining : undefined))
+        : undefined;
+      if (!item || !b || before === undefined) throw Error("That bottle has not been opened.");
+      if (c.ml > Math.max(c.source, before))
+        throw Error("Remaining ml cannot exceed the bottle size.");
+      b.opened = { ...b.opened, [key]: c.ml };
+      if (b.open?.size === c.source) b.open.remaining = c.ml;
+      action = `Edited open bottle: ${item.name} ${c.source}ml · ${before}ml to ${c.ml}ml · ${c.reason}`;
       break;
     }
     case "clearLegacy": {
