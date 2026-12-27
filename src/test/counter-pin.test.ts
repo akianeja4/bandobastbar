@@ -70,6 +70,35 @@ beforeEach(() => {
   fake.state = emptySnapshot();
 });
 describe("PIN-only register opening", () => {
+  it.each(["manager", "cashier", "captain"])(
+    "%s cannot submit membership or stock edits directly",
+    async (role) => {
+      fake.role = role;
+      const commands: Command[] = [
+        {
+          type: "saveMember",
+          revision: 0,
+          member: {
+            id: "member",
+            number: "M1",
+            name: "Member",
+            kind: "percentage",
+            value: 10,
+            rates: [],
+          },
+        },
+        { type: "deleteMember", revision: 0, id: "member" },
+        {
+          type: "stockCounts",
+          revision: 0,
+          changes: [{ kind: "units", id: "food", before: 0, stock: 1 }],
+        },
+      ];
+      for (const c of commands)
+        await expect(execute(client, id, c)).rejects.toThrow("Only designated Admin");
+      expect(fake.writes).toBe(0);
+    },
+  );
   for (const role of ["admin", "manager", "cashier"]) {
     it.each(["Opened Counter", "Manual Drawer Open"] as const)(
       `${role} uses only a verified PIN for %s`,

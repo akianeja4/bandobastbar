@@ -212,6 +212,37 @@ export type Database = {
         }
         Relationships: []
       }
+      pos_members: {
+        Row: {
+          discount_kind: string
+          discount_value: number
+          full_name: string
+          id: string
+          member_number: string
+          rate_rules: NonNullable<Json>
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          discount_kind?: string
+          discount_value?: number
+          full_name: string
+          id: string
+          member_number: string
+          rate_rules?: NonNullable<Json>
+          updated_at?: string
+        }
+        Update: {
+          discount_kind?: string
+          discount_value?: number
+          full_name?: string
+          id?: string
+          member_number?: string
+          rate_rules?: NonNullable<Json>
+          updated_at?: string
+        }
+        Relationships: []
+      }
       pos_sales: {
         Row: {
           created_at: string
@@ -434,6 +465,10 @@ export type Database = {
       }
       pos_daily_report: { Args: { _from: string; _to: string }; Returns: Json }
       pos_is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      pos_member_daily_report: {
+        Args: { _from: string; _to: string }
+        Returns: Json
+      }
       pos_record_device_login: {
         Args: { _event: Json; _name: string; _role: string }
         Returns: number

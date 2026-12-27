@@ -7,6 +7,7 @@ import {
   type BottleStock,
   type PouringSize,
 } from "./bottle-stock";
+import type { BillMember } from "./membership";
 export type Category =
   | "Whisky"
   | "Beer"
@@ -81,6 +82,7 @@ export type Table = {
   lines: Line[];
   guest: string;
   discount: number;
+  member?: BillMember | undefined;
 };
 export type Sale = {
   id: string;
@@ -92,6 +94,8 @@ export type Sale = {
   discount: number;
   payments: { method: string; amount: number }[];
   customer: string;
+  member?: BillMember | undefined;
+  memberDiscount?: number | undefined;
 };
 export type Staff = { id: string; name: string; role: "Cashier" | "Captain" | "Manager" };
 export type State = {
@@ -122,9 +126,12 @@ export type State = {
 export const money = (n: number) =>
   "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const round = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-export function totals(lines: Line[], discount = 0) {
+export function totals(lines: Line[], discount = 0, flat = 0) {
   const subtotal = round(lines.reduce((s, l) => s + l.price * l.qty, 0));
-  const factor = 1 - Math.min(100, Math.max(0, discount)) / 100;
+  const factor =
+    subtotal > 0
+      ? Math.max(0, 1 - Math.min(100, Math.max(0, discount)) / 100 - Math.max(0, flat) / subtotal)
+      : 1;
   const tax = round(
     lines.reduce(
       (s, l) =>
@@ -272,7 +279,18 @@ export async function exportExcel(sales: Sale[]) {
   const { default: ExcelJS } = await import("exceljs");
   const book = new ExcelJS.Workbook();
   const sheet = book.addWorksheet("Sales");
-  sheet.addRow(["Invoice", "Table", "Date", "Total", "Tax", "Payment", "Customer"]);
+  sheet.addRow([
+    "Invoice",
+    "Table",
+    "Date",
+    "Total",
+    "Tax",
+    "Payment",
+    "Customer",
+    "Member number",
+    "Member name",
+    "Member discount",
+  ]);
   for (const sale of sales)
     sheet.addRow([
       sale.id,
@@ -282,6 +300,9 @@ export async function exportExcel(sales: Sale[]) {
       sale.tax,
       sale.payments.map((p) => p.method + ": " + p.amount).join("; "),
       sale.customer,
+      sale.member?.number ?? "",
+      sale.member?.name ?? "",
+      sale.memberDiscount ?? 0,
     ]);
   sheet.columns.forEach((c) => {
     c.width = 22;

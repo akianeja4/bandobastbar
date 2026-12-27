@@ -56,3 +56,13 @@
 # Printer shortcut
 - [x] Add Connect printer beside the top online indicator, using existing USB/Serial controls.
 - [x] Browser checks at 1280px, 942px and 375px verify placement, error feedback and simulated USB success; physical printing requires hardware.
+
+# Easier stock updates and membership permissions
+- [x] Inline searchable Admin stock editor with six bottle sizes, +/− controls, and one atomic Save Changes.
+- [x] Preserve open bottles and daily reconciliation; record old/new counts online and offline.
+- [x] Exercise permissions, validation, batch saving, failure retention and phone layout.
+- [x] Add Admin-only membership directory, checkout lookup, percentage/flat/special rates, receipts and offline replay.
+- [x] Combine membership benefits with PIN-approved manual discounts and verify split-payment allocation.
+
+- [x] 175 tests and browser checks passed for live Admin screens/report reads, isolated offline stock/member edits, payments, receipts and Manager read-only permissions.
+- [ ] Live membership/stock writes and prepared-device reconnect await owner use; verification did not alter real stock or add real members.

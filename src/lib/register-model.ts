@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { memberSchema, memberBill, type Member, type BillMember } from "./membership";
 import {
   bottleSchema,
+  countsSchema,
   bottleSizes,
   dailyStock,
   openBottle,
@@ -78,6 +80,7 @@ export type TaxSlab = {
 };
 export type Catalog = {
   items: Item[];
+  members?: Member[] | undefined;
   categories: string[];
   taxSlabs: TaxSlab[];
   settings: State["settings"];
@@ -118,6 +121,14 @@ const base = {
 };
 export const commandSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("saveItem"), item: itemSchema }),
+  z.object({ ...base, type: z.literal("saveMember"), member: memberSchema }),
+  z.object({ ...base, type: z.literal("deleteMember"), id: z.string().min(1) }),
+  z.object({
+    ...base,
+    type: z.literal("selectMember"),
+    table: z.string(),
+    id: z.string().nullable(),
+  }),
   z.object({ ...base, type: z.literal("deleteItem"), id: z.string() }),
   z.object({
     ...base,
@@ -146,6 +157,29 @@ export const commandSchema = z.discriminatedUnion("type", [
     seats: positive.int().max(30),
   }),
   z.object({ ...base, type: z.literal("openingStock") }),
+  z.object({
+    ...base,
+    type: z.literal("stockCounts"),
+    changes: z
+      .array(
+        z.discriminatedUnion("kind", [
+          z.object({
+            kind: z.literal("bottles"),
+            id: z.string().min(1),
+            before: countsSchema,
+            sealed: countsSchema,
+          }),
+          z.object({
+            kind: z.literal("units"),
+            id: z.string().min(1),
+            before: positive,
+            stock: positive,
+          }),
+        ]),
+      )
+      .min(1)
+      .max(500),
+  }),
   z.object({
     ...base,
     type: z.literal("openBottle"),
@@ -233,6 +267,19 @@ export const commandSchema = z.discriminatedUnion("type", [
   }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
+export type Ticket = {
+  kind: string;
+  table: string;
+  lines: Line[];
+  discount?: number;
+  member?: BillMember | undefined;
+  charged?:
+    | Pick<
+        ReturnType<typeof memberBill>,
+        "subtotal" | "discount" | "tax" | "total" | "memberDiscount"
+      >
+    | undefined;
+};
 export function withParcel(snapshot: Snapshot): Snapshot {
   if (snapshot.register.tables.some((t) => t.id === "PARCEL")) return snapshot;
   return {
@@ -288,7 +335,7 @@ export function applyCommand(
 ) {
   const s = structuredClone(withParcel(snapshot));
   let sale: Sale | null = null;
-  let tickets: { kind: string; table: string; lines: Line[]; discount?: number }[] = [];
+  let tickets: Ticket[] = [];
   let message = "Saved to Cloud.";
   let action: string = c.type;
   let counterAction: string | null = null;
@@ -296,12 +343,15 @@ export function applyCommand(
   if (actor.role === "pending") throw Error("An Admin must assign an active staff role first.");
   const config = [
     "saveItem",
+    "saveMember",
+    "deleteMember",
     "deleteItem",
     "category",
     "tax",
     "settings",
     "tableSettings",
     "openingStock",
+    "stockCounts",
     "openBottle",
     "physicalBottle",
   ].includes(c.type);
@@ -327,6 +377,68 @@ export function applyCommand(
   )
     throw Error("Today has been closed. Start the next cash day tomorrow.");
   switch (c.type) {
+    case "saveMember": {
+      const members = s.catalog.members ?? [];
+      if (
+        members.some(
+          (m) =>
+            m.id !== c.member.id &&
+            m.number.trim().toLowerCase() === c.member.number.trim().toLowerCase(),
+        )
+      )
+        throw Error("This member number is already in use.");
+      if (c.member.kind === "percentage" && c.member.value > 100)
+        throw Error("Percentage discount must be between 0 and 100.");
+      if (
+        new Set(c.member.rates.map((r) => `${r.itemId}|${r.unit}`)).size !== c.member.rates.length
+      )
+        throw Error("Each item measure can have only one member rate.");
+      if (
+        c.member.kind === "rates" &&
+        (!c.member.rates.length ||
+          c.member.rates.some(
+            (r) =>
+              !s.catalog.items.some(
+                (i) =>
+                  i.id === r.itemId &&
+                  [...i.variants, ...(i.parcelVariants ?? [])].some(
+                    (v) => v.label === r.unit || (i.unit === "ml" && `${v.ml}ml bottle` === r.unit),
+                  ),
+              ),
+          ))
+      )
+        throw Error("Choose valid item measures for the member rates.");
+      if (!members.some((m) => m.id === c.member.id) && members.length >= 1000)
+        throw Error("This offline till supports up to 1,000 members.");
+      s.catalog.members = [...members.filter((m) => m.id !== c.member.id), c.member];
+      action = "Saved member: " + c.member.number + " · " + c.member.name;
+      message = "Member saved.";
+      break;
+    }
+    case "deleteMember":
+      s.catalog.members = (s.catalog.members ?? []).filter((m) => m.id !== c.id);
+      action = "Removed member: " + c.id;
+      message = "Member removed. Existing bills and sales retain their member details.";
+      break;
+    case "selectMember": {
+      if (!t) break;
+      if (
+        t.member?.kind === "flat" &&
+        t.member.remainingFlat !== undefined &&
+        t.member.remainingFlat !== t.member.value
+      )
+        throw Error("Finish this partially paid member bill before changing membership.");
+      if (c.id === null) delete t.member;
+      else {
+        const member = s.catalog.members?.find((m) => m.id === c.id);
+        if (!member) throw Error("Member no longer exists. Refresh the directory.");
+        t.member = structuredClone(member);
+      }
+      action = t.member
+        ? "Selected member: " + t.member.number + " · " + tableName(t.id)
+        : "Removed bill member · " + tableName(t.id);
+      break;
+    }
     case "saveItem": {
       const parcel = c.item.parcelVariants ?? [];
       if (c.item.unit === "ml" && parcel.some((v) => ![90, 180, 750].includes(v.ml)))
@@ -429,6 +541,57 @@ export function applyCommand(
       if (t) t.seats = c.seats;
       action = "Updated table seats";
       break;
+    case "stockCounts": {
+      if (new Set(c.changes.map((change) => change.id)).size !== c.changes.length)
+        throw Error("Each item can appear only once in a stock update.");
+      const movements: string[] = [];
+      for (const change of c.changes) {
+        const item = s.catalog.items.find((i) => i.id === change.id);
+        if (!item) throw Error("An item was removed. Refresh stock before saving.");
+        if (change.kind === "bottles") {
+          if (item.unit !== "ml" || !item.bottles)
+            throw Error("Configure this item's bottle counts in Menu & prices first.");
+          const b = item.bottles;
+          if (
+            bottleSizes.some(
+              (size) =>
+                b.sealed[String(size) as keyof typeof b.sealed] !==
+                change.before[String(size) as keyof typeof change.before],
+            )
+          )
+            throw Error(
+              `${item.name}'s stock changed. Discard these edits and re-enter the current count.`,
+            );
+          const d = dailyStock(b, time);
+          for (const size of bottleSizes) {
+            const key = String(size) as keyof typeof b.sealed;
+            const old = b.sealed[key];
+            const next = change.sealed[key];
+            if (old !== next) {
+              d.adjustments[key] += next - old;
+              b.sealed[key] = next;
+              movements.push(
+                `${item.name} ${size >= 1000 ? size / 1000 + "L" : size + "ml"}: ${old} → ${next} btl`,
+              );
+            }
+          }
+        } else {
+          if (item.unit === "ml") throw Error("Liquor requires separate bottle counts.");
+          if (item.stock !== change.before)
+            throw Error(
+              `${item.name}'s stock changed. Discard these edits and re-enter the current count.`,
+            );
+          if (item.stock !== change.stock) {
+            movements.push(`${item.name}: ${item.stock} → ${change.stock} ${item.unit}`);
+            item.stock = change.stock;
+          }
+        }
+      }
+      if (!movements.length) throw Error("No stock counts changed.");
+      action = "Stock adjustment · " + movements.join("; ");
+      message = "Stock changes saved.";
+      break;
+    }
     case "openingStock":
       s.catalog.items = s.catalog.items.map((i) => {
         if (i.bottles) {
@@ -602,6 +765,8 @@ export function applyCommand(
           {
             kind: c.kind,
             table: t.id,
+            discount: t.discount,
+            ...(c.kind === "Tax Invoice" && t.member ? { member: structuredClone(t.member) } : {}),
             lines: t.lines.filter(
               (l) =>
                 c.kind === "Tax Invoice" ||
@@ -627,16 +792,21 @@ export function applyCommand(
         throw Error("Open your counter before transferring into it.");
       if (!c.merge && dest.lines.length) throw Error("Transfer requires an empty destination.");
       if (c.merge && dest.discount !== t.discount) throw Error("Match discounts before merging.");
+      if (c.merge && (t.member || dest.member))
+        throw Error("Settle member bills separately; membership benefits cannot be merged.");
       dest.lines = [...dest.lines, ...t.lines];
       dest.status = dest.lines.length ? "running" : "available";
       dest.started = dest.started || t.started;
       dest.discount = t.discount;
       dest.guest = dest.guest || t.guest;
+      if (t.member) dest.member = t.member;
+      else delete dest.member;
       t.lines = [];
       t.status = "available";
       t.started = 0;
       t.discount = 0;
       t.guest = "";
+      delete t.member;
       action =
         (c.merge ? "Merged " : "Transferred ") + tableName(t.id) + " → " + tableName(dest.id);
       break;
@@ -660,7 +830,7 @@ export function applyCommand(
               ? t.lines.map((l) => ({ ...l, qty: l.qty / 2, sent: l.sent / 2 }))
               : t.lines;
       if (!lines.length) throw Error("Select bill items to settle.");
-      const total = totals(lines, t.discount);
+      const total = memberBill(lines, t.discount, t.member, t.lines);
       if (c.method === "Cash" && c.tender < total.total)
         throw Error("Cash tender must cover the bill.");
       if (c.method === "Split" && c.cash > total.total)
@@ -684,7 +854,12 @@ export function applyCommand(
               ]
             : [{ method: c.method, amount: total.total }],
         customer: c.customer,
+        ...(t.member
+          ? { member: structuredClone(t.member), memberDiscount: total.memberDiscount }
+          : {}),
       };
+      if (t.member?.kind === "flat")
+        t.member.remainingFlat = round((t.member.remainingFlat ?? t.member.value) - total.flatUsed);
       t.lines = t.lines
         .map((l) => {
           const paid = lines.find((p) => p.id === l.id);
@@ -698,9 +873,21 @@ export function applyCommand(
         t.started = 0;
         t.guest = "";
         t.discount = 0;
+        delete t.member;
       }
       pulse = sale.payments.some((p) => p.method === "Cash" && p.amount > 0);
       action = "Settled " + sale.id;
+      if (sale.member) action += " · Member " + sale.member.number;
+      if (sale.member)
+        tickets = [
+          {
+            kind: "Tax Invoice",
+            table: t.id,
+            lines: sale.lines,
+            member: sale.member,
+            charged: total,
+          },
+        ];
       const paidSources = lines.map((l) => sourceSummary(l, s.catalog.items)).filter(Boolean);
       if (paidSources.length) action += " · Source bottles: " + paidSources.join("; ");
       message =

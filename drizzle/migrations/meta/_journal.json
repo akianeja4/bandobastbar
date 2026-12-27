@@ -64,6 +64,20 @@
       "when": 1798366563549,
       "tag": "0008_atomic_admin_staff_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798370014476,
+      "tag": "0009_member_directory_atomic_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798370359221,
+      "tag": "0010_member_daily_report",
+      "breakpoints": true
     }
   ]
 }

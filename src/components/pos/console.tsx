@@ -48,6 +48,7 @@ import {
   readAdmin,
   readSales,
   collectDue,
+  readMemberReport,
 } from "@/lib/register.functions";
 import {
   emptySnapshot,
@@ -113,6 +114,10 @@ import {
   pouringSizes,
 } from "@/lib/bottle-stock";
 import { BottleInventory, bottleSheetRows } from "./bottle-inventory";
+import { QuickStock } from "./quick-stock";
+import { Memberships, MemberLookup } from "./memberships";
+import { memberBill, memberLinePrice, localMemberReport, type BillMember } from "@/lib/membership";
+import type { Ticket } from "@/lib/register-model";
 const isLowStock = (i: Item) =>
   i.unit === "ml"
     ? !i.bottles ||
@@ -128,6 +133,7 @@ export const views = [
   "cash",
   "settings",
   "admin",
+  "memberships",
 ];
 const labels = [
   "Floor & tables",
@@ -139,6 +145,7 @@ const labels = [
   "Cash drawer",
   "Settings",
   "Admin dashboard",
+  "Memberships",
 ];
 const icons = [
   LayoutGrid,
@@ -150,6 +157,7 @@ const icons = [
   Wallet,
   Settings,
   ShieldCheck,
+  Users,
 ];
 const mods = ["Ice", "Soda", "Water", "Less Spicy", "No Onion", "Extra Lime"];
 function Btn({
@@ -282,7 +290,21 @@ function SourceChoices({
     </>
   );
 }
-export function POSConsole({ view, onView }: { view: string; onView: (v: string) => void }) {
+export function POSConsole({
+  view,
+  onView,
+  stockSearch = "",
+  onStockSearch = () => {},
+  memberSearch = "",
+  onMemberSearch = () => {},
+}: {
+  view: string;
+  onView: (v: string) => void;
+  stockSearch?: string;
+  onStockSearch?: (v: string) => void;
+  memberSearch?: string;
+  onMemberSearch?: (v: string) => void;
+}) {
   const hydrated = useHydrated();
   const qc = useQueryClient();
   const [signed, setSigned] = useState(false);
@@ -355,6 +377,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const salesRead = useServerFn(readSales);
   const staffWrite = useServerFn(manageStaff);
   const dueWrite = useServerFn(collectDue);
+  const memberReportRead = useServerFn(readMemberReport);
   const query = useQuery({
     queryKey: ["register"],
     queryFn: () => read(),
@@ -376,7 +399,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
   const catalog = snapshot.catalog;
   const register = snapshot.register;
   const table = register.tables.find((t) => t.id === selected);
-  const bill = totals(table?.lines ?? [], table?.discount ?? 0);
+  const bill = memberBill(table?.lines ?? [], table?.discount ?? 0, table?.member);
   const report = (data?.report ?? {}) as {
     total?: number;
     count?: number;
@@ -396,6 +419,15 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     : working?.sales
         .filter((s) => view !== "reports" || s.payments.some((p) => p.method === "Credit"))
         .slice(offset, offset + 100);
+  const membershipTotals = useQuery({
+    queryKey: ["member-report"],
+    queryFn: () => memberReportRead(),
+    enabled: signed && online && can && view === "reports",
+    retry: false,
+  });
+  const memberRows = online
+    ? (membershipTotals.data ?? [])
+    : localMemberReport(working?.sales ?? [], now);
   const admins = useQuery({
     queryKey: ["admin", adminOffset],
     queryFn: () => adminRead({ data: { offset: adminOffset } }),
@@ -548,20 +580,30 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     void qc.invalidateQueries({ queryKey: ["register"] });
     void qc.invalidateQueries({ queryKey: ["sales"] });
     void qc.invalidateQueries({ queryKey: ["admin"] });
+    void qc.invalidateQueries({ queryKey: ["member-report"] });
   };
-  function ticket(kind: string, tab: string, lines: Line[], discount = 0, copy = false) {
+  function ticket(
+    kind: string,
+    tab: string,
+    lines: Line[],
+    discount = 0,
+    copy = false,
+    member?: BillMember,
+    charged?: Ticket["charged"],
+  ) {
     if (!lines.length) return;
     const relevant =
       kind === "Tax Invoice"
         ? lines
         : lines.filter((l) => (kind === "KOT" ? l.kind === "food" : l.kind === "drink"));
     if (!relevant.length) return;
-    const t = totals(relevant, discount);
+    const t = charged ?? memberBill(relevant, discount, member);
     const text = [
       catalog.settings.name,
       catalog.settings.header ?? "Bar & Restaurant",
       kind + (copy ? " · COPY" : ""),
       tab,
+      ...(member && kind === "Tax Invoice" ? [`Member ${member.number} · ${member.name}`] : []),
       new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
       ...(catalog.settings.gstin ? ["GSTIN " + catalog.settings.gstin] : []),
       ...(catalog.settings.fssai ? ["FSSAI " + catalog.settings.fssai] : []),
@@ -573,6 +615,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
         ? [
             "Subtotal " + money(t.subtotal),
             "Discount " + money(t.discount),
+            ...(member ? ["Member benefit " + money(t.memberDiscount)] : []),
             "Tax " + money(t.tax),
             "TOTAL " + money(t.total),
             catalog.settings.footer,
@@ -660,6 +703,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
           /^T\d+$/.test(t.table) ? tableName(t.table) : t.table,
           t.lines,
           t.discount ?? table?.discount ?? 0,
+          false,
+          t.member,
+          t.charged,
         );
       if (r.pulse) {
         if (connected)
@@ -834,7 +880,18 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
       else
         download(
           csv([
-            ["Invoice", "Table", "Server date", "Total", "Tax", "Payment", "Customer"],
+            [
+              "Invoice",
+              "Table",
+              "Server date",
+              "Total",
+              "Tax",
+              "Payment",
+              "Customer",
+              "Member number",
+              "Member name",
+              "Member discount",
+            ],
             ...all.map((s) => [
               s.id,
               s.table,
@@ -843,6 +900,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               s.tax,
               s.payments.map((p) => p.method + ": " + p.amount).join("; "),
               s.customer,
+              s.member?.number ?? "",
+              s.member?.name ?? "",
+              s.memberDiscount ?? 0,
             ]),
           ]),
           "bandobast-sales.csv",
@@ -926,7 +986,12 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
         : mode === "Equally"
           ? (table?.lines.map((l) => ({ ...l, qty: l.qty / 2, sent: l.sent / 2 })) ?? [])
           : (table?.lines ?? []);
-  const collectTotal = totals(paymentLines, table?.discount ?? 0).total;
+  const collectTotal = memberBill(
+    paymentLines,
+    table?.discount ?? 0,
+    table?.member,
+    table?.lines ?? [],
+  ).total;
   function settle() {
     send({
       ...base,
@@ -1036,6 +1101,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       "Cash",
                       "Settings",
                       "Admin",
+                      "Members",
                     ][i]
                   }
                 </span>
@@ -1147,10 +1213,12 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       : view === "parcel"
                         ? "Takeaway orders · Separate Parcel rates · Sealed 90ml, 180ml and 750ml liquor bottles only."
                         : view === "inventory"
-                          ? "Your menu, your rates. Start from a clean slate."
-                          : view === "admin"
-                            ? "Staff access and exact server-time counter records."
-                            : "Every order and every rupee, accounted for."}
+                          ? "Update shelf counts directly. Save all your changes together."
+                          : view === "memberships"
+                            ? "Member benefits, ready at checkout. Admin-only directory editing."
+                            : view === "admin"
+                              ? "Staff access and exact server-time counter records."
+                              : "Every order and every rupee, accounted for."}
                 </p>
               </div>
               <div className="heading-actions">
@@ -1359,7 +1427,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                                 : "Available"}
                           </span>
                           {t.lines.length ? (
-                            <strong>{money(totals(t.lines, t.discount).total)}</strong>
+                            <strong>
+                              {money(memberBill(t.lines, t.discount, t.member).total)}
+                            </strong>
                           ) : (
                             <span className="table-empty">Ready to seat</span>
                           )}
@@ -1404,7 +1474,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                         >
                           {tableName(t.id)}
                           {t.lines.length > 0 && (
-                            <small>{money(totals(t.lines, t.discount).total)}</small>
+                            <small>{money(memberBill(t.lines, t.discount, t.member).total)}</small>
                           )}
                         </button>
                       ))}
@@ -1513,82 +1583,126 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                     </Btn>
                   )}
                 </div>
-                <BottleInventory
+                <QuickStock
                   items={catalog.items}
                   isAdmin={isAdmin}
                   busy={busy}
-                  onOpen={(id, source) => send({ ...base, type: "openBottle", id, source })}
-                  onCheck={(id, pegs, source) =>
-                    send({
-                      ...base,
-                      type: "physicalBottle",
-                      id,
-                      pegs,
-                      ...(source ? { source } : {}),
-                    })
-                  }
+                  online={online}
+                  search={stockSearch}
+                  onSearch={onStockSearch}
+                  onSave={async (changes) => {
+                    if (!deviceReady || !can || !isAdmin)
+                      throw Error("Sign in as Admin to update stock.");
+                    if (conflictCount) throw Error("Resolve sync conflicts before saving stock.");
+                    if (!online && !localActor)
+                      throw Error("Sign in offline with an account prepared on this device.");
+                    return mutation.mutateAsync({ ...base, type: "stockCounts", changes });
+                  }}
+                  onEdit={(i) => {
+                    setItem(structuredClone(i));
+                    setModal("edit");
+                  }}
                 />
-                {catalog.items.length ? (
-                  <div className="data-card inventory-card">
-                    <div className="inventory-head">
-                      <span>ITEM / CATEGORY</span>
-                      <span>RATE</span>
-                      <span>STOCK</span>
-                      <span>TAX</span>
-                      <span />
-                    </div>
-                    {catalog.items.map((i) => (
-                      <div className="inventory-row" key={i.id}>
-                        <div>
-                          <b>{i.name}</b>
-                          <small>{i.category}</small>
+                <details className="stock-details">
+                  <summary>Daily bottle sheet & open-bottle checks</summary>
+                  <BottleInventory
+                    items={catalog.items}
+                    isAdmin={isAdmin}
+                    busy={busy}
+                    onOpen={(id, source) => send({ ...base, type: "openBottle", id, source })}
+                    onCheck={(id, pegs, source) =>
+                      send({
+                        ...base,
+                        type: "physicalBottle",
+                        id,
+                        pegs,
+                        ...(source ? { source } : {}),
+                      })
+                    }
+                  />
+                </details>
+                <details className="stock-details">
+                  <summary>Menu & prices · {catalog.items.length} items</summary>
+                  {catalog.items.length ? (
+                    <div className="data-card inventory-card">
+                      <div className="inventory-head">
+                        <span>ITEM / CATEGORY</span>
+                        <span>RATE</span>
+                        <span>STOCK</span>
+                        <span>TAX</span>
+                        <span />
+                      </div>
+                      {catalog.items.map((i) => (
+                        <div className="inventory-row" key={i.id}>
+                          <div>
+                            <b>{i.name}</b>
+                            <small>{i.category}</small>
+                          </div>
+                          <span>{money(i.price)}</span>
+                          <span className={isLowStock(i) ? "low-text" : ""}>
+                            {i.unit === "ml"
+                              ? i.bottles
+                                ? sealedSummary(i.bottles) + " | " + openSummary(i.bottles)
+                                : "Configure bottle counts"
+                              : `${i.stock} ${i.unit}`}
+                          </span>
+                          <span>{i.tax}%</span>
+                          {isAdmin ? (
+                            <button
+                              className="text-btn"
+                              onClick={() => {
+                                setItem(structuredClone(i));
+                                setModal("edit");
+                              }}
+                            >
+                              Edit
+                            </button>
+                          ) : (
+                            <LockKeyhole size={16} />
+                          )}
                         </div>
-                        <span>{money(i.price)}</span>
-                        <span className={isLowStock(i) ? "low-text" : ""}>
-                          {i.unit === "ml"
-                            ? i.bottles
-                              ? sealedSummary(i.bottles) + " | " + openSummary(i.bottles)
-                              : "Configure bottle counts"
-                            : `${i.stock} ${i.unit}`}
-                        </span>
-                        <span>{i.tax}%</span>
-                        {isAdmin ? (
-                          <button
-                            className="text-btn"
-                            onClick={() => {
-                              setItem(structuredClone(i));
-                              setModal("edit");
-                            }}
-                          >
-                            Edit
-                          </button>
-                        ) : (
-                          <LockKeyhole size={16} />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="empty-state">
-                    <Package size={32} />
-                    <h2>No menu items yet</h2>
-                    <p>
-                      No sample categories, items or prices. Admin can create your real menu from
-                      scratch.
-                    </p>
-                    {isAdmin ? (
-                      <div className="heading-actions">
-                        <Btn onClick={() => setModal("categories")}>Add categories & taxes</Btn>
-                        <Btn primary onClick={newItem}>
-                          Add your first item
-                        </Btn>
-                      </div>
-                    ) : (
-                      <Btn onClick={() => setModal("auth")}>Sign in as Admin</Btn>
-                    )}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="empty-state">
+                      <Package size={32} />
+                      <h2>No menu items yet</h2>
+                      <p>
+                        No sample categories, items or prices. Admin can create your real menu from
+                        scratch.
+                      </p>
+                      {isAdmin ? (
+                        <div className="heading-actions">
+                          <Btn onClick={() => setModal("categories")}>Add categories & taxes</Btn>
+                          <Btn primary onClick={newItem}>
+                            Add your first item
+                          </Btn>
+                        </div>
+                      ) : (
+                        <Btn onClick={() => setModal("auth")}>Sign in as Admin</Btn>
+                      )}
+                    </div>
+                  )}
+                </details>
               </>
+            )}
+            {view === "memberships" && (
+              <Memberships
+                members={catalog.members ?? []}
+                items={catalog.items}
+                isAdmin={isAdmin}
+                busy={busy}
+                search={memberSearch}
+                onSearch={onMemberSearch}
+                onSave={async (c) => {
+                  if (!deviceReady || !can || !isAdmin)
+                    throw Error("Sign in as Admin to manage members.");
+                  if (conflictCount) throw Error("Resolve sync conflicts before changing members.");
+                  if (!online && !localActor)
+                    throw Error("Sign in offline with a prepared Admin account.");
+                  return mutation.mutateAsync({ ...base, ...c });
+                }}
+              />
             )}
             {view === "bills" && (
               <>
@@ -1604,7 +1718,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                             {t.guest || "No guest name"} · {t.lines.length} lines
                           </small>
                         </div>
-                        <strong>{money(totals(t.lines, t.discount).total)}</strong>
+                        <strong>{money(memberBill(t.lines, t.discount, t.member).total)}</strong>
                         <Btn
                           onClick={() => {
                             selectTable(t.id);
@@ -1633,6 +1747,13 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                         <small>
                           {new Date(s.time).toLocaleString("en-IN")} ·{" "}
                           {s.payments.map((p) => p.method).join(" + ")}
+                          {s.member && (
+                            <>
+                              {" "}
+                              · Member {s.member.number} · {s.member.name} · Benefit{" "}
+                              {money(s.memberDiscount ?? 0)}
+                            </>
+                          )}
                         </small>
                       </div>
                       <strong>{money(s.total)}</strong>
@@ -1740,6 +1861,36 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       <p className="empty-text">Your real sales will appear here.</p>
                     )}
                   </div>
+                </div>
+                <div className="data-card">
+                  <h2>Today's membership sales</h2>
+                  {!online && (
+                    <p className="stock-help">
+                      Device-cached sales only; pending online reconciliation.
+                    </p>
+                  )}
+                  {membershipTotals.error && online && (
+                    <p className="warning">Could not load membership totals.</p>
+                  )}
+                  {memberRows.map((r) => (
+                    <div
+                      className="data-row"
+                      key={JSON.stringify([r.member_number, r.member_name])}
+                    >
+                      <div>
+                        <b>
+                          {r.member_name} · #{r.member_number}
+                        </b>
+                        <small>
+                          {r.bills} bills · Membership benefit {money(r.discount)}
+                        </small>
+                      </div>
+                      <strong>{money(r.total)}</strong>
+                    </div>
+                  ))}
+                  {!memberRows.length && !membershipTotals.error && (
+                    <p className="empty-text">No member sales today.</p>
+                  )}
                 </div>
                 <div className="data-card">
                   <h2>Credit / Khata</h2>
@@ -2182,6 +2333,13 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               </button>
               <span>Cloud register</span>
             </div>
+            <MemberLookup
+              members={catalog.members ?? []}
+              selected={table?.member}
+              busy={busy}
+              disabled={!can}
+              onSelect={(id) => send({ ...base, type: "selectMember", table: selected, id })}
+            />
             <div className="bill-lines">
               {table?.lines.length ? (
                 <>
@@ -2200,6 +2358,10 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                             {l.unit} {l.sent > 0 && <span className="sent-label">· Sent</span>}
                           </small>
                           {l.note && <small>{l.note}</small>}
+                          {table?.member?.kind === "rates" &&
+                            memberLinePrice(l, table.member) !== l.price && (
+                              <small>Member rate: {money(memberLinePrice(l, table.member))}</small>
+                            )}
                           {sourceSummary(l, catalog.items) && (
                             <small>Source: {sourceSummary(l, catalog.items)}</small>
                           )}
@@ -2317,8 +2479,21 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 >
                   Discount <Plus size={13} />
                 </button>
-                <span>{bill.discount ? "-" + money(bill.discount) : "—"}</span>
+                <span>
+                  {bill.discount - bill.memberDiscount
+                    ? "-" + money(bill.discount - bill.memberDiscount)
+                    : "—"}
+                </span>
               </div>
+              {table?.member && (
+                <div className="total-row">
+                  <span>Membership benefit</span>
+                  <span>
+                    {bill.memberDiscount >= 0 ? "-" : "+"}
+                    {money(Math.abs(bill.memberDiscount))}
+                  </span>
+                </div>
+              )}
               <div className="grand-total">
                 <span>
                   Total payable

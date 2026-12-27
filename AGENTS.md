@@ -37,3 +37,4 @@ use the editor.
 - Generate the published offline shell with vite-plugin-pwa; its single registration wrapper refuses dev, iframes and all Lovable preview hosts and supports ?sw=off. Do not cache auth or server-function responses.
 - Keep billing, permission and stock rules in tested pure helpers; server commands apply them to authoritative data rather than trusting client totals or roles.
 - Keep liquor bottle movements in src/lib/bottle-stock.ts and explicit per-ingredient source sizes on order lines; persist size-wise open balances with catalog items through atomic commands so offline replay, sealed sales and reconciliation remain consistent.
+- Keep membership rules in src/lib/membership.ts and synchronize pos_members atomically from pos_state catalog changes; bill/sale member snapshots preserve historical benefits and the existing signed offline replay path.

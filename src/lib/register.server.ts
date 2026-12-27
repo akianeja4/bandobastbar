@@ -16,6 +16,7 @@ import {
   type Log,
 } from "./register-model";
 import type { Sale } from "./pos";
+import type { MemberReportRow } from "./membership";
 type Client = SupabaseClient<Database>;
 const slow = promisify(scrypt);
 const asJson = (v: unknown) => v as Json;
@@ -137,12 +138,15 @@ export async function execute(client: Client, id: string, c: Command) {
   if (
     [
       "saveItem",
+      "saveMember",
+      "deleteMember",
       "deleteItem",
       "category",
       "tax",
       "settings",
       "tableSettings",
       "openingStock",
+      "stockCounts",
       "openBottle",
       "physicalBottle",
     ].includes(c.type) &&
@@ -190,6 +194,18 @@ export async function execute(client: Client, id: string, c: Command) {
         kind: "Tax Invoice",
         table: sale.table,
         lines: sale.lines,
+        ...(sale.member
+          ? {
+              member: sale.member,
+              charged: {
+                subtotal: sale.lines.reduce((sum, l) => sum + l.price * l.qty, 0),
+                discount: sale.discount,
+                tax: sale.tax,
+                total: sale.total,
+                memberDiscount: sale.memberDiscount ?? 0,
+              },
+            }
+          : {}),
         discount: sale.lines.length
           ? (sale.discount / sale.lines.reduce((sum, l) => sum + l.price * l.qty, 0)) * 100
           : 0,
@@ -322,4 +338,13 @@ export async function collect(client: Client, id: string, saleId: string) {
   });
   if (error) throw Error("Could not collect this due. It may already be settled.");
   return { ok: true };
+}
+export async function membershipReport(client: Client, id: string) {
+  const a = await actor(client, id);
+  if (a.role === "pending") throw Error("Active staff access required.");
+  const db = await adminClient();
+  const b = bounds();
+  const { data, error } = await db.rpc("pos_member_daily_report", { _from: b.from, _to: b.to });
+  if (error) throw Error("Could not load membership totals.");
+  return data as unknown as MemberReportRow[];
 }

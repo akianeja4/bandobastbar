@@ -64,3 +64,9 @@ export const collectDue = createServerFn({ method: "POST" })
     const { collect } = await import("./register.server");
     return collect(context.supabase, context.userId, data.id);
   });
+export const readMemberReport = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { membershipReport } = await import("./register.server");
+    return membershipReport(context.supabase, context.userId);
+  });
