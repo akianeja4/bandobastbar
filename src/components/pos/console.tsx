@@ -544,6 +544,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
       }
       if (!online || queueCount) {
         const p = await currentPrepared();
+        setWorking((w) => (w ? { ...w, snapshot: r.snapshot } : w));
         setLocalActor(p?.lease.actor ?? null);
         window.dispatchEvent(new Event("pos-offline-changed"));
       } else if (data) {
@@ -1203,7 +1204,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                             <span className="table-empty">Ready to seat</span>
                           )}
                           <div className="tile-bottom">
-                            {t.started ? (
+                            {t.lines.length && t.started ? (
                               <>
                                 <Clock3 size={12} />
                                 {Math.max(0, Math.floor((now - t.started) / 60000))} min
@@ -1969,7 +1970,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               </span>
               <span>
                 <Clock3 size={14} />{" "}
-                {table?.started ? Math.max(0, Math.floor((now - table.started) / 60000)) : 0} min
+                {table?.lines.length && table.started
+                  ? Math.max(0, Math.floor((now - table.started) / 60000))
+                  : 0} min
               </span>
               <span>{selected === "COUNTER" ? "Counter Sale" : "Dine in"}</span>
             </div>

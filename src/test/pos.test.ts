@@ -69,7 +69,7 @@ function add(s = setup(), id = "liquor") {
     uid,
   ).snapshot;
 }
-function settleCommand(): Command {
+function settleCommand(): Extract<Command, { type: "settle" }> {
   return {
     type: "settle",
     revision: 0,
@@ -216,6 +216,35 @@ describe("Billing and stock", () => {
     const paid = applyCommand(sent.snapshot, settleCommand(), cashier, time, uid);
     expect(paid.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(940);
   });
+  it.each(["Cash", "UPI", "Card", "Split", "Credit"] as const)(
+    "resets the table timer after full %s settlement and starts fresh on the next order",
+    (method) => {
+      const s = add();
+      expect(s.register.tables[1]!.started).toBe(time);
+      const settledAt = time + 45 * 60000;
+      const paid = applyCommand(
+        s,
+        { ...settleCommand(), method, tender: 200, cash: 100, customer: "Test guest" },
+        cashier,
+        settledAt,
+        uid,
+      );
+      expect(paid.snapshot.register.tables[1]).toMatchObject({
+        started: 0,
+        status: "available",
+        lines: [],
+      });
+      const nextAt = settledAt + 10 * 60000;
+      const next = applyCommand(
+        paid.snapshot,
+        { type: "add", revision: 0, table: "T1", itemId: "liquor", variant: 0, note: "" },
+        cashier,
+        nextAt,
+        uid,
+      );
+      expect(next.snapshot.register.tables[1]!.started).toBe(nextAt);
+    },
+  );
   it("separates food KOT and drink BOT", () => {
     const s = add(add(), "food");
     const r = applyCommand(s, { type: "send", revision: 0, table: "T1" }, cashier, time, uid);
@@ -304,6 +333,7 @@ describe("Billing and stock", () => {
       uid,
     );
     expect(r.sale?.total).toBe(100);
+    expect(r.snapshot.register.tables[1]!.started).toBe(time);
     expect(totals(r.snapshot.register.tables[1]!.lines).total).toBe(100);
     expect(r.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(940);
   });
