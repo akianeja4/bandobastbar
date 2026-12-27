@@ -16,6 +16,32 @@ type Client = SupabaseClient<Database>;
 async function db() {
   return (await import("@/integrations/supabase/client.server")).supabaseAdmin;
 }
+export async function deviceAccess(client: Client, id: string, leaseId?: string) {
+  const a = await actor(client, id);
+  if (!leaseId) return { ok: true, actor: a, leaseValid: false };
+  const admin = await db();
+  const { data: l, error } = await admin
+    .from("pos_device_leases")
+    .select("user_id,actor,revoked,issued_at,expires_at")
+    .eq("id", leaseId)
+    .maybeSingle();
+  if (error) throw Error("Could not verify prepared device access.");
+  const saved = l?.actor as unknown as Actor | undefined;
+  const now = Date.now();
+  return {
+    ok: true,
+    actor: a,
+    leaseValid:
+      !!l &&
+      l.user_id === id &&
+      !l.revoked &&
+      a.role !== "pending" &&
+      saved?.role === a.role &&
+      saved.isAdmin === a.isAdmin &&
+      now >= Date.parse(l.issued_at) &&
+      now < Date.parse(l.expires_at),
+  };
+}
 export async function prepare(
   client: Client,
   id: string,

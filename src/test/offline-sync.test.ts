@@ -81,7 +81,7 @@ vi.mock("../integrations/supabase/client.server", () => ({
     },
   },
 }));
-import { sync } from "../lib/offline.server";
+import { sync, deviceAccess } from "../lib/offline.server";
 let privateKey: CryptoKey;
 const a: Actor = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -139,6 +139,18 @@ async function event(type = "counter"): Promise<DeviceEvent> {
   return { ...unsigned, signature: Buffer.from(sig).toString("base64") };
 }
 describe("Verified Cloud replay", () => {
+  it("invalidates revoked or stale-role device access on online verification", async () => {
+    expect((await deviceAccess({} as any, a.id, fake.lease.id)).leaseValid).toBe(true);
+    fake.lease.revoked = true;
+    expect((await deviceAccess({} as any, a.id, fake.lease.id)).leaseValid).toBe(false);
+    fake.lease.revoked = false;
+    fake.actor = { ...a, role: "cashier", isAdmin: false };
+    expect((await deviceAccess({} as any, a.id, fake.lease.id)).leaseValid).toBe(false);
+  });
+  it("never accepts another staff member's prepared access", async () => {
+    fake.lease.user_id = "33333333-3333-4333-8333-333333333333";
+    expect((await deviceAccess({} as any, a.id, fake.lease.id)).leaseValid).toBe(false);
+  });
   it("applies a valid signed command once and returns the same receipt on retry", async () => {
     const e = await event();
     const first = await sync({} as any, a.id, e);

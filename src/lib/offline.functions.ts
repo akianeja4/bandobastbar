@@ -46,4 +46,8 @@ export const reviewSyncConflicts = createServerFn({ method: "POST" })
   });
 export const offlineHealth = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async () => ({ ok: true }));
+  .inputValidator(z.object({ leaseId: z.string().uuid().optional() }))
+  .handler(async ({ context, data }) => {
+    const { deviceAccess } = await import("./offline.server");
+    return deviceAccess(context.supabase, context.userId, data.leaseId);
+  });

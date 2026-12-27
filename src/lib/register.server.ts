@@ -262,9 +262,8 @@ export async function changeStaff(
     _role: data.role,
     _pin_hash: pinHash as unknown as string,
   });
-  if (changeError) throw Error("Staff access update failed. No changes were saved.");
-  await db.from("pos_device_leases").update({ revoked: true }).eq("user_id", data.userId);
-  return { ok: true };
+  if (changeError) throw Error(changeError.message);
+  return { ok: true, userId: data.userId, role: data.role, hasPin: !!data.pin };
 }
 export async function adminData(client: Client, id: string, offset: number) {
   const a = await actor(client, id);
@@ -285,7 +284,8 @@ export async function adminData(client: Client, id: string, offset: number) {
       .order("id")
       .range(offset, offset + 99),
   ]);
-  if (staff.error || logs.error || audit.error) throw Error("Admin records could not load.");
+  const recordsError = staff.error ?? logs.error ?? audit.error;
+  if (recordsError) throw Error(recordsError.message);
   return { staff: staff.data as StaffRow[], logs: logs.data as Log[], audit: audit.data as Log[] };
 }
 export async function salesPage(

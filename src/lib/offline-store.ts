@@ -116,6 +116,28 @@ export async function lockOffline() {
   await put("meta", "active", null);
   window.dispatchEvent(new Event("pos-offline-changed"));
 }
+export async function invalidateOfflineAccess(userId: string) {
+  // Never rewrite a signed lease with a new role. Re-prepare it online instead.
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["credentials", "meta"], "readwrite");
+    tx.objectStore("credentials").delete(userId);
+    const active = tx.objectStore("meta").get("active");
+    active.onsuccess = () => {
+      if (active.result === userId) tx.objectStore("meta").put(null, "active");
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+  // Keep all queued actions and working stock for reconciliation.
+  window.dispatchEvent(new Event("pos-offline-changed"));
+}
 async function verifySecret(p: Prepared, password: string, pin?: string) {
   const key = "attempts:" + p.lease.actor.id;
   const attempts = await get<{ count: number; until: number }>("meta", key);

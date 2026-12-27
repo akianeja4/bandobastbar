@@ -25,3 +25,9 @@
 - [ ] Published offline reopening, real staff preparation and end-to-end Cloud reconnect require publishing and owner account/device checks; physical drawer/printing requires hardware.
 
 - [x] Ensure bottle-labelled measures never deduct pouring stock, including recipe paths and offline replay.
+
+# Admin role-update repair
+- [x] Verified non-recursive role policies and server-only update permissions; reserved Sarthak's Admin email.
+- [x] Atomic upsert/PIN updates, old-to-new audit and offline-lease revocation with actual errors.
+- [x] Staff refresh and local credential invalidation; 94 tests, real Admin directory/error checks and isolated success-response browser check.
+- [ ] Successful live role changes with a valid Admin password remain an owner check; Sarthak must create and confirm his account.

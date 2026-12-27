@@ -21,6 +21,8 @@ import {
   put,
   entries,
   publicKey,
+  invalidateOfflineAccess,
+  currentPrepared,
 } from "../lib/offline-store";
 import { sampleSales, sampleExpected, sampleStock } from "../lib/sample-eod";
 import { blockedOfflineHost } from "../lib/offline";
@@ -96,6 +98,26 @@ beforeEach(async () => {
   }
 });
 describe("Offline access and commands", () => {
+  it("invalidates changed staff access without removing queued actions or stock", async () => {
+    await prepareCache(lease(), "a-long-test-password");
+    await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
+    await offlineLogin(a.email, "a-long-test-password");
+    const before = await entries();
+    expect(before).toHaveLength(1);
+    await invalidateOfflineAccess(a.id);
+    expect(await currentPrepared()).toBeUndefined();
+    expect(await get("credentials", a.id)).toBeUndefined();
+    expect(await entries()).toEqual(before);
+    expect(await get("meta", "working")).toMatchObject({ snapshot: setup() });
+    await expect(offlineLogin(a.email, "a-long-test-password")).rejects.toThrow(
+      "No valid offline access",
+    );
+  });
+  it("leaves a different staff member's prepared access intact", async () => {
+    await prepareCache(lease(), "a-long-test-password");
+    await invalidateOfflineAccess("another-user");
+    expect((await currentPrepared())?.lease.actor.id).toBe(a.id);
+  });
   it("expires precisely after the user-selected 24 hours", () => {
     const l = { ...lease(), issuedAt: time, expiresAt: time + 86400000 };
     expect(validLease(l, time + 86399999)).toBe(true);

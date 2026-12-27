@@ -89,6 +89,7 @@ import {
   offlineCommand,
   offlineLogin,
   lockOffline,
+  invalidateOfflineAccess,
   get,
   put,
   entries,
@@ -285,6 +286,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     queryFn: () => read(),
     enabled: hydrated && deviceReady && signed && online && queueCount === 0 && conflictCount === 0,
     retry: false,
+    refetchInterval: 30000,
   });
   const useLocal = !!localActor && (!online || queueCount > 0 || conflictCount > 0);
   const data =
@@ -401,7 +403,12 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     let cancelled = false;
     const ping = async () => {
       try {
-        await health();
+        const p = await currentPrepared();
+        const checked = await health({ data: { ...(p ? { leaseId: p.lease.id } : {}) } });
+        if (p && !checked.leaseValid) {
+          await invalidateOfflineAccess(p.lease.actor.id);
+          if (!cancelled) setLocalActor(null);
+        }
         if (!cancelled) setOnline(true);
       } catch {
         if (!cancelled) setOnline(false);
@@ -410,6 +417,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
     const timer = setInterval(() => {
       if (navigator.onLine) void ping();
     }, 60000);
+    if (navigator.onLine) void ping();
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -604,12 +612,41 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
       if (!online) throw Error("Staff access changes require online verification.");
       return staffWrite(d);
     },
-    onSuccess: () => {
+    onSuccess: async (r) => {
+      qc.setQueriesData<{ staff: StaffRow[] }>({ queryKey: ["admin"] }, (old) =>
+        old
+          ? {
+              ...old,
+              staff: old.staff.map((s) =>
+                s.user_id === r.userId
+                  ? {
+                      ...s,
+                      role: r.role === "pending" ? null : r.role,
+                      enabled: r.role !== "pending",
+                      has_pin: s.has_pin || r.hasPin,
+                    }
+                  : s,
+              ),
+            }
+          : old,
+      );
+      let cacheFailed = false;
+      try {
+        await invalidateOfflineAccess(r.userId);
+        if (localActor?.id === r.userId) setLocalActor(null);
+      } catch {
+        cacheFailed = true;
+      }
       setModal("");
       setPassword("");
       setNewPin("");
-      setNotice("Staff role and Counter PIN changes recorded online.");
-      invalidate();
+      setNotice(
+        cacheFailed
+          ? "Staff access saved online. Local access could not be cleared; reconnect before offline use."
+          : "Staff access saved. Updated users must prepare offline access again.",
+      );
+      await qc.invalidateQueries({ queryKey: ["admin"] });
+      void qc.invalidateQueries({ queryKey: ["register"] });
     },
     onError: (e) => {
       setPassword("");
@@ -1840,7 +1877,7 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                       granted to designated email addresses. Counter PINs supplement personal
                       accounts; privileged actions require account passwords.
                     </p>
-                    {admins.error && <p className="warning">Admin records could not load.</p>}
+                    {admins.error && <p className="warning">{admins.error.message}</p>}
                     {admins.data?.staff.map((s) => (
                       <div className="data-row" key={s.user_id}>
                         <div>
@@ -1972,7 +2009,8 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
                 <Clock3 size={14} />{" "}
                 {table?.lines.length && table.started
                   ? Math.max(0, Math.floor((now - table.started) / 60000))
-                  : 0} min
+                  : 0}{" "}
+                min
               </span>
               <span>{selected === "COUNTER" ? "Counter Sale" : "Dine in"}</span>
             </div>
@@ -2895,6 +2933,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
           )}
           {modal === "staff" && staffEdit && (
             <>
+              {!online && (
+                <p className="warning">Staff access changes require online verification.</p>
+              )}
               <p>
                 {staffEdit.display_name} · {staffEdit.email}
               </p>
@@ -2926,7 +2967,9 @@ export function POSConsole({ view, onView }: { view: string; onView: (v: string)
               />
               <Btn
                 primary
-                disabled={busy || password.length < 12 || (!!newPin && newPin.length !== 4)}
+                disabled={
+                  !online || busy || password.length < 12 || (!!newPin && newPin.length !== 4)
+                }
                 onClick={() =>
                   staffMutation.mutate({
                     data: {

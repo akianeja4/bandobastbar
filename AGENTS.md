@@ -32,7 +32,7 @@ use the editor.
 # Architecture
 - Use TanStack Start with the fixed file router and React/Tailwind/Lucide; the POS UI lives in src/components/pos so route modules stay small.
 - Lovable Cloud is authoritative for catalog, register, sales and immutable logs; validated server commands recompute totals and use revision-checked atomic transactions. Never import legacy local till data automatically.
-- Use protected pos_staff_roles and designated confirmed owner emails for Admin access; private salted Counter PINs supplement account passwords, and privileged actions require password reauthentication.
+- Use protected pos_staff_roles and designated confirmed owner emails for Admin access; private salted Counter PINs supplement account passwords, and privileged actions require password reauthentication. Role/PIN changes go through the server-only security-definer pos_change_staff transaction, including audit and lease revocation, to avoid partial access changes.
 - Offline working copies use IndexedDB, 24-hour online-issued device leases, PBKDF2 verifiers and signed event IDs; Cloud recomputes and atomically deduplicates replay, rejecting revision conflicts. Never persist password/PIN plaintext or replay claimed roles without checking current protected roles.
 - Generate the published offline shell with vite-plugin-pwa; its single registration wrapper refuses dev, iframes and all Lovable preview hosts and supports ?sw=off. Do not cache auth or server-function responses.
 - Keep billing, permission and stock rules in tested pure helpers; server commands apply them to authoritative data rather than trusting client totals or roles.
