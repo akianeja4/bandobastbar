@@ -63,8 +63,8 @@ function setup() {
       recipe: [],
       bottles: {
         ...newBottleStock(),
-        sealed: { "90": 0, "180": 0, "375": 0, "750": 0, "1000": 1, "2000": 1 },
-        source: 1000,
+        sealed: { "90": 0, "180": 0, "750": 0, "2000": 2 },
+        source: 2000,
       },
     },
   ];
@@ -233,13 +233,13 @@ describe("Offline access and commands", () => {
       revision: 1,
       table: "T1",
       itemId: "bar",
-      sources: { bar: 1000 },
+      sources: { bar: 2000 },
       variant: 0,
       note: "",
     });
     const sent = await offlineCommand({ type: "send", revision: 2, table: "T1" });
-    expect(sent.snapshot.catalog.items[0]?.bottles?.sealed["1000"]).toBe(0);
-    expect(sent.snapshot.catalog.items[0]?.bottles?.open?.remaining).toBe(940);
+    expect(sent.snapshot.catalog.items[0]?.bottles?.sealed["2000"]).toBe(1);
+    expect(sent.snapshot.catalog.items[0]?.bottles?.open?.remaining).toBe(1940);
     const logs = await entries();
     expect(logs).toHaveLength(3);
     expect(logs.every((e) => e.sync_status === "queued")).toBe(true);
@@ -329,7 +329,7 @@ describe("Sample report calculations", () => {
       sampleStock.every((r) => r.opening - r.sold - r.opened === r.closing && r.closing >= 0),
     ).toBe(true);
     expect(new Set(sampleStock.filter((r) => !r.item.includes("Beer")).map((r) => r.size))).toEqual(
-      new Set(["90ml", "180ml", "375ml", "750ml", "1L", "2L"]),
+      new Set(["90ml", "180ml", "750ml", "2L"]),
     );
   });
 });

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import {
   bottleSizes,
+  bottleSchema,
   newBottleStock,
   openBottle,
   pour,
@@ -36,7 +37,7 @@ const item = (): Item => ({
   low: 0,
   bottles: {
     ...newBottleStock(),
-    sealed: { "90": 12, "180": 8, "375": 5, "750": 4, "1000": 2, "2000": 3 },
+    sealed: { "90": 12, "180": 8, "750": 4, "2000": 5 },
   },
   variants: [
     { label: "60ml peg", ml: 60, price: 100 },
@@ -54,22 +55,22 @@ const uid = () => "id";
 describe("Bottle-wise stock rules", () => {
   it("does not open another bottle automatically at exactly zero", () => {
     const b = item().bottles!;
-    b.source = 1000;
+    b.source = 750;
     openBottle(b, time);
     b.daily!.physicalPegs = 20;
-    b.daily!.physicalSize = 1000;
-    pour(b, 1000, time);
-    expect(b.open).toEqual({ size: 1000, remaining: 0 });
-    expect(b.sealed["1000"]).toBe(1);
-    expect(b.daily!.opened["1000"]).toBe(1);
+    b.daily!.physicalSize = 750;
+    pour(b, 750, time);
+    expect(b.open).toEqual({ size: 750, remaining: 0 });
+    expect(b.sealed["750"]).toBe(3);
+    expect(b.daily!.opened["750"]).toBe(1);
     expect(b.daily!.physicalPegs).toBe(20);
   });
   it("restores a cancelled sealed bottle to its exact size with reconciled sold counts", () => {
     const b = item().bottles!;
-    sellBottle(b, 375, 1, time);
-    sellBottle(b, 375, -1, time);
-    expect(b.sealed["375"]).toBe(5);
-    expect(b.daily!.sold["375"]).toBe(0);
+    sellBottle(b, 180, 1, time);
+    sellBottle(b, 180, -1, time);
+    expect(b.sealed["180"]).toBe(8);
+    expect(b.daily!.sold["180"]).toBe(0);
     expect(b.sealed["750"]).toBe(4);
   });
   for (const size of bottleSizes)
@@ -84,28 +85,42 @@ describe("Bottle-wise stock rules", () => {
       expect(b.daily!.sold[String(size) as keyof typeof old]).toBe(1);
       expect(b.open).toBeNull();
     });
-  for (const source of [1000, 2000] as const)
+  for (const source of [750, 2000] as const)
     it(`pours 30 and 60ml only from ${source}`, () => {
       const b = item().bottles!;
       b.source = source;
       pour(b, 30, time);
       pour(b, 60, time);
       expect(b.open).toEqual({ size: source, remaining: source - 90 });
-      expect(b.daily!.opened[String(source) as "1000" | "2000"]).toBe(1);
-      expect(b.sealed["750"]).toBe(4);
+      expect(b.daily!.opened[String(source) as "750" | "2000"]).toBe(1);
+      expect(b.sealed["90"]).toBe(12);
     });
-  it("opens another bottle when exhausted and carries the final partial peg", () => {
+  it("auto-opens the next sealed 2L and carries the partial peg", () => {
     const b = item().bottles!;
-    b.source = 1000;
-    pour(b, 1020, time);
-    expect(b.open!.remaining).toBe(980);
-    expect(b.sealed["1000"]).toBe(0);
-    expect(b.daily!.opened["1000"]).toBe(2);
+    pour(b, 2020, time, "u1");
+    expect(b.open).toEqual({ size: 2000, remaining: 1980 });
+    expect(b.sealed["2000"]).toBe(3);
+    expect(b.openedInfo?.["2000"]).toEqual({ at: time, by: "u1" });
+  });
+  it("prompts when no open bottle or sealed 2L is left", () => {
+    const b = item().bottles!;
+    b.source = 750;
+    pour(b, 750, time);
+    b.sealed["2000"] = 0;
+    expect(() => pour(b, 30, time)).toThrow("Open Bottle");
+  });
+  it("moves retired sizes into a recount record", () => {
+    const b = item().bottles! as never as { sealed: Record<string, number> };
+    b.sealed["375"] = 5;
+    b.sealed["1000"] = 2;
+    const parsed = bottleSchema.parse(b);
+    expect(parsed.legacy).toEqual({ "375": 5, "1000": 2, openMl: 0 });
+    expect(Object.keys(parsed.sealed)).toEqual(["90", "180", "750", "2000"]);
   });
   it("manual opening deducts a sealed bottle and rejects replacing a nonempty bottle", () => {
     const b = item().bottles!;
     openBottle(b, time);
-    expect(b.sealed["2000"]).toBe(2);
+    expect(b.sealed["2000"]).toBe(4);
     expect(() => openBottle(b, time)).toThrow("Finish");
   });
   it("adds a measured open bottle with remaining 30ml pegs and daily reconciliation", () => {
@@ -175,12 +190,12 @@ describe("Bottle-wise stock rules", () => {
     const b = item().bottles!;
     sellBottle(b, 2000, 1, time);
     openBottle(b, time);
-    expect(b.daily!.opening["2000"]).toBe(3);
+    expect(b.daily!.opening["2000"]).toBe(5);
     expect(b.daily!.sold["2000"]).toBe(1);
     expect(b.daily!.opened["2000"]).toBe(1);
-    expect(b.sealed["2000"]).toBe(1);
+    expect(b.sealed["2000"]).toBe(3);
     const next = dailyStock(b, time + 86400000);
-    expect(next.opening["2000"]).toBe(1);
+    expect(next.opening["2000"]).toBe(3);
     expect(next.sold["2000"]).toBe(0);
     expect(next.openingOpen).toContain("Open 2L: 1 btl");
   });
@@ -193,7 +208,7 @@ describe("Bottle-wise stock rules", () => {
     invalid.variants[0]!.ml = 120;
     expect(() =>
       applyCommand(setup(), { type: "saveItem", revision: 0, item: invalid }, admin, time, uid),
-    ).toThrow("six sealed");
+    ).toThrow("90ml, 180ml, 750ml or 2L");
   });
   it("records a physical open bottle check without changing calculated stock", () => {
     const s = setup();
@@ -264,16 +279,14 @@ describe("Bottle-wise stock rules", () => {
     s = applyCommand(s, { ...c, mode: "All" }, admin, time, uid).snapshot;
     expect(s.catalog.items[0]!.bottles!.sealed["750"]).toBe(3);
   });
-  it("stock export has six size columns and bottle movements rather than combined volume", () => {
+  it("stock export has four size columns and bottle movements rather than combined volume", () => {
     const i = item();
     pour(i.bottles!, 60, time);
     const rows = bottleSheetRows([i], time);
-    expect(rows[0]!.slice(3, 9)).toEqual(["90ml", "180ml", "375ml", "750ml", "1L", "2L"]);
-    expect(rows.find((r) => r[2] === "Closing sealed bottles")!.slice(3, 9)).toEqual([
-      12, 8, 5, 4, 2, 2,
-    ]);
+    expect(rows[0]!.slice(3, 7)).toEqual(["90ml", "180ml", "750ml", "2L"]);
+    expect(rows.find((r) => r[2] === "Closing sealed bottles")!.slice(3, 7)).toEqual([12, 8, 4, 4]);
     expect(rows.find((r) => r[2] === "Opening bottles")![1]).toBe(stockDay(time));
-    expect(openSummary(i.bottles!)).toContain("32 pegs of 60ml left");
+    expect(openSummary(i.bottles!)).toContain("32 × 60ml pegs left");
     i.bottles!.display = "levels";
     expect(openSummary(i.bottles!)).toContain("Full");
   });
@@ -297,7 +310,7 @@ describe("Bottle-wise stock rules", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save physical check · Real brand" }));
     expect(checked).toBe(14);
-    expect(screen.getByRole("button", { name: "Open New Bottle · Real brand" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Open Bottle" })).toBeDisabled();
   });
 });
 
@@ -327,7 +340,7 @@ describe("Bottle labels never use pouring stock", () => {
       bar.bottles!.sealed[String(size) as keyof BottleCounts] = 3;
       bar.bottles!.open = { size: 2000, remaining: 840 };
       const ingredient = { ...item(), id: "ingredient" };
-      ingredient.bottles!.open = { size: 1000, remaining: 600 };
+      ingredient.bottles!.open = { size: 750, remaining: 600 };
       const result = stockAfter([bar, ingredient], [line(size, "Bottle")], time);
       expect(result[0]?.bottles?.sealed[String(size) as keyof BottleCounts]).toBe(2);
       expect(result[0]?.bottles?.open).toEqual({ size: 2000, remaining: 840 });

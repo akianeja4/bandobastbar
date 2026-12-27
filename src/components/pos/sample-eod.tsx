@@ -147,7 +147,7 @@ export function SampleEOD({ onClose }: { onClose: () => void }) {
             </small>
           </section>
           <section>
-            <h3>1L / 2L open pouring bottles</h3>
+            <h3>2L open pouring bottles</h3>
             {samplePegs.map((p) => (
               <p key={p}>{p}</p>
             ))}

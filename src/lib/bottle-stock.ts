@@ -1,22 +1,19 @@
 import { z } from "zod";
 
-export const bottleSizes = [90, 180, 375, 750, 1000, 2000] as const;
+export const bottleSizes = [90, 180, 750, 2000] as const;
 export type BottleSize = (typeof bottleSizes)[number];
 export const bottleSizeSchema = z.union([
   z.literal(90),
   z.literal(180),
-  z.literal(375),
   z.literal(750),
-  z.literal(1000),
   z.literal(2000),
 ]);
-export const pouringSizes = [90, 180, 750, 1000, 2000] as const;
+export const pouringSizes = [90, 180, 750, 2000] as const;
 export type PouringSize = (typeof pouringSizes)[number];
 export const pouringSizeSchema = z.union([
   z.literal(90),
   z.literal(180),
   z.literal(750),
-  z.literal(1000),
   z.literal(2000),
 ]);
 export const sizeName = (size: number) => (size >= 1000 ? `${size / 1000}L` : `${size}ml`);
@@ -24,21 +21,49 @@ const count = z.number().int().min(0).max(1000000);
 export const countsSchema = z.object({
   "90": count,
   "180": count,
-  "375": count,
   "750": count,
-  "1000": count,
   "2000": count,
 });
 export type BottleCounts = z.infer<typeof countsSchema>;
 export const emptyCounts = (): BottleCounts => ({
   "90": 0,
   "180": 0,
-  "375": 0,
   "750": 0,
-  "1000": 0,
   "2000": 0,
 });
-export const bottleSchema = z.object({
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = any;
+/** Moves retired 375ml / 1L data into `legacy`, so Admin can recount it instead of losing it. */
+export function migrateBottles<T>(value: T): T {
+  const b = value as Loose;
+  if (!b?.sealed) return value;
+  const legacy: Loose = { "375": 0, "1000": 0, openMl: 0, ...b.legacy };
+  for (const key of ["375", "1000"]) {
+    legacy[key] += b.sealed[key] ?? 0;
+    for (const counts of [
+      b.sealed,
+      b.daily?.opening,
+      b.daily?.sold,
+      b.daily?.opened,
+      b.daily?.adjustments,
+    ])
+      if (counts) delete counts[key];
+  }
+  const oneLitre = b.open?.size === 1000 ? b.open.remaining : (b.opened?.["1000"] ?? 0);
+  legacy.openMl += oneLitre;
+  if (b.opened) delete b.opened["1000"];
+  if (b.open && [375, 1000].includes(b.open.size)) b.open = null;
+  if ([375, 1000].includes(b.source)) b.source = 2000;
+  if (b.daily && [375, 1000].includes(b.daily.physicalSize)) {
+    b.daily.physicalSize = null;
+    b.daily.physicalPegs = null;
+  }
+  if (legacy["375"] || legacy["1000"] || legacy.openMl) b.legacy = legacy;
+  return value;
+}
+const bottleObject = z.object({
+  legacy: z.object({ "375": z.number(), "1000": z.number(), openMl: z.number() }).optional(),
+  openedInfo: z.record(z.string(), z.object({ at: z.number(), by: z.string() })).optional(),
   sealed: countsSchema,
   source: bottleSizeSchema,
   opened: z.record(z.string(), z.number().finite().min(0).max(2000)).optional(),
@@ -58,9 +83,7 @@ export const bottleSchema = z.object({
       adjustments: z.object({
         "90": z.number(),
         "180": z.number(),
-        "375": z.number(),
         "750": z.number(),
-        "1000": z.number(),
         "2000": z.number(),
       }),
       openingOpen: z.string(),
@@ -69,7 +92,8 @@ export const bottleSchema = z.object({
     })
     .optional(),
 });
-export type BottleStock = z.infer<typeof bottleSchema>;
+export const bottleSchema = z.preprocess(migrateBottles, bottleObject);
+export type BottleStock = z.infer<typeof bottleObject>;
 export const newBottleStock = (): BottleStock => ({
   sealed: emptyCounts(),
   source: 2000,
@@ -83,13 +107,23 @@ export function remainingFor(b: BottleStock, size: BottleSize) {
 }
 export function chooseSource(b: BottleStock, size: BottleSize) {
   if (!pouringSizes.includes(size as (typeof pouringSizes)[number]))
-    throw Error(
-      "Pouring sources must be 90ml, 180ml, 750ml, 1L or 2L; 375ml is sealed-sale stock only.",
-    );
+    throw Error("Pouring sources must be 90ml, 180ml, 750ml or 2L.");
   if (b.open) b.opened = { ...b.opened, [String(b.open.size)]: b.open.remaining };
   b.source = size;
   const remaining = b.opened?.[String(size)];
   b.open = remaining === undefined ? null : { size, remaining };
+}
+const pourOrder = [2000, 750, 180, 90] as const;
+/** Open 2L first, then the active or any open bottle, then a sealed one. */
+export function defaultSource(b: BottleStock): PouringSize {
+  if (remainingFor(b, 2000) > 0) return 2000;
+  const active = pourOrder.find((s) => s === b.open?.size && b.open.remaining > 0);
+  return (
+    active ??
+    pourOrder.find((s) => remainingFor(b, s) > 0) ??
+    pourOrder.find((s) => b.sealed[String(s) as keyof BottleCounts] > 0) ??
+    2000
+  );
 }
 export function openSummary(b: BottleStock, display = b.display): string {
   const others = bottleSizes.filter((size) => size !== b.open?.size && remainingFor(b, size) > 0);
@@ -106,10 +140,12 @@ export function openSummary(b: BottleStock, display = b.display): string {
       .filter(Boolean)
       .join(" | ");
   if (!b.open) return "No open bottle";
+  if (b.open.remaining === 0)
+    return `Open ${sizeName(b.open.size)}: finished (empty). Open a new sealed bottle.`;
   const fraction = b.open.remaining / b.open.size;
   const level =
     fraction === 0 ? "Empty" : fraction > 0.75 ? "Full" : fraction > 0.25 ? "Half" : "Quarter";
-  return `Open ${sizeName(b.open.size)}: ${fraction > 0 ? 1 : 0} btl (${display === "levels" ? level : `approx. ${Math.floor(b.open.remaining / 60)} pegs of 60ml left`})`;
+  return `Open ${sizeName(b.open.size)}: ${fraction > 0 ? 1 : 0} btl (${display === "levels" ? level : `~${Math.floor(b.open.remaining / 60)} × 60ml pegs left`})`;
 }
 export function dailyStock(b: BottleStock, time: number) {
   if (b.daily?.day !== stockDay(time))
@@ -125,7 +161,7 @@ export function dailyStock(b: BottleStock, time: number) {
     };
   return b.daily!;
 }
-export function openBottle(b: BottleStock, time: number, pegs?: number) {
+export function openBottle(b: BottleStock, time: number, pegs?: number, by = "system") {
   if (b.open && b.open.remaining > 0)
     throw Error("Finish the current open bottle before opening another.");
   const remaining = pegs === undefined ? b.source : Math.round(pegs * 30 * 100) / 100;
@@ -137,23 +173,43 @@ export function openBottle(b: BottleStock, time: number, pegs?: number) {
     throw Error(`Insufficient sealed ${sizeName(b.source)} bottles for pouring.`);
   b.sealed[key] -= 1;
   day.opened[key] += 1;
+  b.openedInfo = { ...b.openedInfo, [key]: { at: time, by } };
   day.physicalPegs = pegs ?? null;
   day.physicalSize = pegs === undefined ? null : b.source;
   b.open = { size: b.source, remaining };
   b.opened = { ...b.opened, [String(b.source)]: remaining };
 }
-export function pour(b: BottleStock, amount: number, time: number) {
+export function pour(b: BottleStock, amount: number, time: number, by = "system") {
   if (amount <= 0) return; // A served peg cannot be returned to a sealed bottle.
   dailyStock(b, time);
   while (amount > 0) {
-    if (!b.open || b.open.remaining === 0) openBottle(b, time);
+    if (remainingFor(b, b.source) <= 0) {
+      const chosen = pouringSizes.find((s) => s === b.source) ?? 2000;
+      const other = pourOrder.find((s) => remainingFor(b, s) > 0);
+      const unused = b.open?.size !== chosen && b.opened?.[String(chosen)] === undefined;
+      if (other) chooseSource(b, other);
+      else {
+        if (!(unused && b.sealed[String(chosen) as keyof BottleCounts] > 0)) {
+          if (b.sealed["2000"] < 1)
+            throw Error("Insufficient open stock. Use Open Bottle to open a new sealed bottle.");
+          chooseSource(b, 2000);
+        }
+        openBottle(b, time, undefined, by);
+      }
+    } else if (b.open?.size !== b.source) chooseSource(b, b.source);
     const used = Math.min(amount, b.open!.remaining);
     b.open!.remaining = Math.round((b.open!.remaining - used) * 100) / 100;
     amount = Math.round((amount - used) * 100) / 100;
+    b.opened = { ...b.opened, [String(b.open!.size)]: b.open!.remaining };
   }
-  if (b.open) b.opened = { ...b.opened, [String(b.open.size)]: b.open.remaining };
 }
 export function sellBottle(b: BottleStock, size: number, qty: number, time: number) {
+  if ((size === 375 || size === 1000) && qty < 0) {
+    // Voiding an old sale of a retired size: record the return for Admin to recount.
+    const legacy = (b.legacy ??= { "375": 0, "1000": 0, openMl: 0 });
+    legacy[size === 375 ? "375" : "1000"] -= qty;
+    return;
+  }
   if (!bottleSizes.includes(size as BottleSize) || !Number.isInteger(qty))
     throw Error("Sealed bottles must be sold as whole bottles of a supported size.");
   const key = String(size) as keyof BottleCounts;

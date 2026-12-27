@@ -69,7 +69,7 @@ describe("Inline stock updates", () => {
     const b = r.snapshot.catalog.items[0]!.bottles!;
     expect(b.sealed["90"]).toBe(5);
     expect(b.open).toEqual({ size: 2000, remaining: 840 });
-    expect(b.opened).toEqual({ "1000": 300 });
+    expect(b.legacy?.openMl).toBe(300);
     expect(b.daily!.opening["90"]).toBe(3);
     expect(b.daily!.adjustments["90"]).toBe(2);
     expect(b.daily!.sold["90"]).toBe(0);
@@ -134,6 +134,7 @@ describe("Inline stock updates", () => {
         onEdit={() => {}}
         onSave={save}
         onOpen={vi.fn()}
+        onOpenFull={() => {}}
       />,
     );
     const input = screen.getByRole("spinbutton", { name: "Test whisky 90ml stock" });
@@ -152,7 +153,10 @@ describe("Inline stock updates", () => {
   it("keeps a measured open-bottle entry after failure and submits its size and pegs", async () => {
     const stock = item();
     stock.bottles!.sealed["750"] = 2;
-    const open = vi.fn().mockRejectedValueOnce(Error("Cloud save failed")).mockResolvedValueOnce({});
+    const open = vi
+      .fn()
+      .mockRejectedValueOnce(Error("Cloud save failed"))
+      .mockResolvedValueOnce({});
     render(
       <QuickStock
         items={[stock]}
@@ -164,6 +168,7 @@ describe("Inline stock updates", () => {
         onEdit={() => {}}
         onSave={vi.fn()}
         onOpen={open}
+        onOpenFull={() => {}}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "750ml", exact: true }));

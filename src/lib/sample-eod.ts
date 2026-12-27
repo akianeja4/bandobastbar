@@ -1,23 +1,20 @@
 // Isolated illustrative content. This module has no persistence or register commands.
 export const sampleStock = [
   ["Old Monk XXX Rum", "180ml", 18, 3, 0],
-  ["Old Monk XXX Rum", "375ml", 10, 2, 0],
   ["Old Monk XXX Rum", "750ml", 8, 1, 0],
-  ["Old Monk XXX Rum", "1L", 5, 0, 1],
+  ["Old Monk XXX Rum", "2L", 5, 0, 1],
   ["Blenders Pride Rare Premium Whisky", "180ml", 14, 3, 0],
-  ["Blenders Pride Rare Premium Whisky", "375ml", 9, 1, 0],
   ["Blenders Pride Rare Premium Whisky", "750ml", 7, 1, 0],
-  ["Blenders Pride Rare Premium Whisky", "1L", 4, 0, 1],
+  ["Blenders Pride Rare Premium Whisky", "2L", 4, 0, 1],
   ["Royal Stag Deluxe Whisky", "90ml", 24, 5, 0],
   ["Royal Stag Deluxe Whisky", "180ml", 18, 4, 0],
-  ["Royal Stag Deluxe Whisky", "375ml", 12, 2, 0],
   ["Royal Stag Deluxe Whisky", "750ml", 8, 1, 0],
   ["Royal Stag Deluxe Whisky", "2L", 4, 0, 1],
   ["Antiquity Blue Whisky", "180ml", 12, 2, 0],
   ["Antiquity Blue Whisky", "750ml", 6, 1, 0],
   ["Smirnoff Vodka", "180ml", 15, 3, 0],
   ["Smirnoff Vodka", "750ml", 7, 1, 0],
-  ["Smirnoff Vodka", "1L", 4, 0, 1],
+  ["Smirnoff Vodka", "2L", 4, 0, 1],
   ["Kingfisher Ultra Beer", "650ml bottle", 36, 14, 0],
   ["Kingfisher Strong Beer", "500ml can", 48, 18, 0],
 ].map(([item, size, opening, sold, opened]) => ({
@@ -47,9 +44,9 @@ export const sampleSales = {
 export const sampleExpected = sampleSales.float + sampleSales.cash - sampleSales.paidOut;
 export const samplePegs = [
   "Royal Stag 2L — 1 btl opened; 22 × 60ml pegs poured; open bottle ≈ 11 full 60ml pegs left",
-  "Old Monk 1L — 1 btl opened; 10 × 60ml and 8 × 30ml pegs poured; ≈ 2 full 60ml pegs left",
-  "Blenders Pride 1L — 1 btl opened; 12 × 60ml pegs poured; ≈ 4 full 60ml pegs left",
-  "Smirnoff 1L — 1 btl opened; 8 × 60ml and 6 × 30ml pegs poured; ≈ 5 full 60ml pegs left",
+  "Old Monk 2L — 1 btl opened; 10 × 60ml and 8 × 30ml pegs poured; ≈ 2 full 60ml pegs left",
+  "Blenders Pride 2L — 1 btl opened; 12 × 60ml pegs poured; ≈ 4 full 60ml pegs left",
+  "Smirnoff 2L — 1 btl opened; 8 × 60ml and 6 × 30ml pegs poured; ≈ 5 full 60ml pegs left",
 ];
 export const sampleAudit = [
   ["17:00", "Rohit · Cashier", "Counter opened", "Personal PIN + account verified"],

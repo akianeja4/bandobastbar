@@ -34,7 +34,7 @@ const item: Item = {
   recipe: [],
   bottles: {
     ...newBottleStock(),
-    sealed: { "90": 3, "180": 3, "375": 3, "750": 3, "1000": 3, "2000": 3 },
+    sealed: { "90": 3, "180": 3, "750": 3, "2000": 6 },
     open: { size: 2000, remaining: 840 },
   },
   variants: [{ label: "60ml peg", price: 100, ml: 60 }],
@@ -99,26 +99,22 @@ describe("Parcel takeaway", () => {
       const stock = paid.snapshot.catalog.items[0]!.bottles!;
       expect(stock.sealed[String(size) as "90" | "180" | "750"]).toBe(2);
       expect(stock.open).toEqual(item.bottles!.open);
-      expect(stock.sealed["1000"]).toBe(3);
       expect(paid.sale?.table).toBe("Parcel");
       expect(paid.sale?.total).toBe(size * 2);
       expect(paid.snapshot.register.tables.find((t) => t.id === "PARCEL")?.started).toBe(0);
     },
   );
-  it.each([30, 60, 375, 1000, 2000])(
-    "refuses %iml liquor in Parcel at both setup and ordering",
-    (ml) => {
-      const s = setup();
-      const invalid = { ...item, parcelVariants: [{ label: `${ml}ml`, ml, price: 100 }] };
-      expect(() =>
-        applyCommand(s, { type: "saveItem", revision: 0, item: invalid }, actor, time, () => "id"),
-      ).toThrow("sealed 90ml, 180ml and 750ml");
-      s.catalog.items = [invalid];
-      expect(() => applyCommand(s, add(), actor, time, () => "id")).toThrow(
-        "sealed 90ml, 180ml and 750ml",
-      );
-    },
-  );
+  it.each([30, 60, 2000])("refuses %iml liquor in Parcel at both setup and ordering", (ml) => {
+    const s = setup();
+    const invalid = { ...item, parcelVariants: [{ label: `${ml}ml`, ml, price: 100 }] };
+    expect(() =>
+      applyCommand(s, { type: "saveItem", revision: 0, item: invalid }, actor, time, () => "id"),
+    ).toThrow("sealed 90ml, 180ml and 750ml");
+    s.catalog.items = [invalid];
+    expect(() => applyCommand(s, add(), actor, time, () => "id")).toThrow(
+      "sealed 90ml, 180ml and 750ml",
+    );
+  });
   it("does not fall back to dine-in rates when Parcel is not configured", () => {
     const s = setup();
     delete s.catalog.items[0]!.parcelVariants;

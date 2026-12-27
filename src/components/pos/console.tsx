@@ -104,6 +104,7 @@ import { validLease, type SyncReceipt } from "@/lib/offline-model";
 import type { Actor } from "@/lib/register-model";
 import {
   bottleSizes,
+  defaultSource,
   newBottleStock,
   sealedSummary,
   openSummary,
@@ -113,7 +114,7 @@ import {
   type PouringSize,
   pouringSizes,
 } from "@/lib/bottle-stock";
-import { BottleInventory, bottleSheetRows } from "./bottle-inventory";
+import { BottleInventory, OpenBottleButton, bottleSheetRows } from "./bottle-inventory";
 import { QuickStock } from "./quick-stock";
 import { Memberships, MemberLookup } from "./memberships";
 import { memberBill, memberLinePrice, localMemberReport, type BillMember } from "@/lib/membership";
@@ -236,7 +237,11 @@ function SourceChoices({
   sources,
   onChange,
   line,
+  busy = false,
+  onOpen,
 }: {
+  busy?: boolean;
+  onOpen?: ((id: string, source: PouringSize) => void) | undefined;
   item: Item | null;
   items: Item[];
   sources: Record<string, PouringSize>;
@@ -256,17 +261,18 @@ function SourceChoices({
     <>
       {ingredients.map((ingredient) => {
         const b = ingredient.bottles;
-        const available = b
-          ? pouringSizes.filter(
-              (size) =>
-                remainingFor(b, size) > 0 || b.sealed[String(size) as keyof BottleCounts] > 0,
-            )
-          : [];
+        const open = b ? pouringSizes.filter((size) => remainingFor(b, size) > 0) : [];
+        // Pegs come from open bottles; sealed sizes are offered only when nothing is open.
+        const available = open.length
+          ? open
+          : b
+            ? pouringSizes.filter((size) => b.sealed[String(size) as keyof BottleCounts] > 0)
+            : [];
         return (
           <div key={ingredient.id}>
             <Choice
               label={`Select Source Bottle · ${ingredient.name}`}
-              value={String(sources[ingredient.id] ?? "")}
+              value={String(sources[ingredient.id] ?? (b ? defaultSource(b) : ""))}
               onChange={(value) =>
                 onChange({ ...sources, [ingredient.id]: Number(value) as PouringSize })
               }
@@ -275,6 +281,8 @@ function SourceChoices({
                 label: `${sizeName(size)} · ${remainingFor(b!, size) > 0 ? "Open bottle" : b!.sealed[String(size) as keyof BottleCounts] + " sealed btl"}`,
               }))}
             />
+            {b && <p className="fineprint">{openSummary(b)}</p>}
+            {onOpen && b && <OpenBottleButton item={ingredient} busy={busy} onOpen={onOpen} />}
             {!available.length && (
               <p className="warning">
                 No source bottles available. Ask Admin to enter {ingredient.name}'s bottle counts.
@@ -284,8 +292,8 @@ function SourceChoices({
         );
       })}
       <p className="fineprint">
-        Choose the bottle you are physically using. Stock uses only that size; a new sealed bottle
-        is counted when needed for the pour, never pre-opened after exhaustion.
+        Pegs come from the open bottle (2L first). When nothing is open, the next sealed 2L is
+        opened automatically.
       </p>
     </>
   );
@@ -1606,6 +1614,7 @@ export function POSConsole({
                       throw Error("Sign in offline with an account prepared on this device.");
                     return mutation.mutateAsync({ ...base, type: "openBottle", id, source, pegs });
                   }}
+                  onOpenFull={(id, source) => send({ ...base, type: "openBottle", id, source })}
                   onEdit={(i) => {
                     setItem(structuredClone(i));
                     setModal("edit");
@@ -1618,6 +1627,7 @@ export function POSConsole({
                     isAdmin={isAdmin}
                     busy={busy}
                     onOpen={(id, source) => send({ ...base, type: "openBottle", id, source })}
+                    onClear={(id) => send({ ...base, type: "clearLegacy", id })}
                     onCheck={(id, pegs, source) =>
                       send({
                         ...base,
@@ -2846,6 +2856,12 @@ export function POSConsole({
             <>
               {selected !== "PARCEL" && (
                 <SourceChoices
+                  busy={busy}
+                  onOpen={
+                    isAdmin
+                      ? (id, source) => send({ ...base, type: "openBottle", id, source })
+                      : undefined
+                  }
                   item={item}
                   items={catalog.items}
                   sources={sources}
@@ -2857,13 +2873,7 @@ export function POSConsole({
                   (v, i) => (
                     <button
                       key={i}
-                      disabled={
-                        busy ||
-                        (selected !== "PARCEL" &&
-                          requiredSources(item, catalog.items, v.ml, v.label).some(
-                            (ingredient) => !sources[ingredient.id],
-                          ))
-                      }
+                      disabled={busy}
                       onClick={() =>
                         send({
                           ...base,
@@ -2909,6 +2919,12 @@ export function POSConsole({
           {modal === "sources" && sourceLine && (
             <>
               <SourceChoices
+                busy={busy}
+                onOpen={
+                  isAdmin
+                    ? (id, source) => send({ ...base, type: "openBottle", id, source })
+                    : undefined
+                }
                 item={catalog.items.find((i) => i.id === sourceLine.itemId) ?? null}
                 items={catalog.items}
                 sources={sources}

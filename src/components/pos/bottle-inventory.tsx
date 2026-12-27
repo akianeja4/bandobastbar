@@ -1,6 +1,9 @@
 import { useState } from "react";
 import {
   bottleSizes,
+  defaultSource,
+  migrateBottles,
+  stockDay,
   dailyStock,
   openSummary,
   sealedSummary,
@@ -38,7 +41,15 @@ export function bottleSheetRows(items: Item[], time: number): (string | number)[
       ]);
       continue;
     }
-    const b = structuredClone(item.bottles);
+    const b = migrateBottles(structuredClone(item.bottles));
+    if (b.legacy)
+      rows.push([
+        item.name,
+        stockDay(time),
+        "Retired sizes (recount and clear)",
+        ...bottleSizes.map(() => ""),
+        `375ml: ${b.legacy["375"]} btl; 1L: ${b.legacy["1000"]} btl; open 1L: ${b.legacy.openMl}ml`,
+      ]);
     const d = dailyStock(b, time);
     for (const [label, counts] of [
       ["Opening bottles", d.opening],
@@ -71,6 +82,94 @@ export function bottleSheetRows(items: Item[], time: number): (string | number)[
   return rows;
 }
 
+export function OpenBottleButton({
+  item,
+  busy,
+  onOpen,
+}: {
+  item: Item;
+  busy: boolean;
+  onOpen: (id: string, source: PouringSize) => void;
+}) {
+  const b = item.bottles!;
+  const [picked, setPicked] = useState<PouringSize | null>(null);
+  const fallback: PouringSize = b.sealed["2000"] > 0 ? 2000 : 750;
+  const source = picked ?? fallback;
+  const sealed = b.sealed[String(source) as keyof BottleCounts] ?? 0;
+  const open = remainingFor(b, source);
+  return (
+    <div className="open-bottle-form">
+      <label className="field">
+        <span>Source bottle</span>
+        <select
+          aria-label={`${item.name} source bottle`}
+          value={source}
+          onChange={(e) => setPicked(Number(e.target.value) as PouringSize)}
+        >
+          {pouringSizes.map((size) => (
+            <option key={size} value={size}>
+              {sizeName(size)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        className="btn"
+        disabled={busy || open > 0 || sealed < 1}
+        onClick={() => onOpen(item.id, source)}
+      >
+        Open Bottle
+      </button>
+      <small>
+        {open > 0
+          ? `A ${sizeName(source)} is already open (${open}ml left).`
+          : `${sealed} sealed available.`}
+      </small>
+    </div>
+  );
+}
+function OpenList({ item }: { item: Item }) {
+  const b = item.bottles!;
+  return (
+    <ul>
+      {pouringSizes
+        .filter((size) => remainingFor(b, size) > 0)
+        .map((size) => {
+          const info = b.openedInfo?.[String(size)];
+          return (
+            <li key={size}>
+              {sizeName(size)}: {remainingFor(b, size)}ml left
+              {info &&
+                ` · opened ${new Date(info.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} by ${info.by}`}
+            </li>
+          );
+        })}
+    </ul>
+  );
+}
+function Legacy({
+  item,
+  busy,
+  onClear,
+}: {
+  item: Item;
+  busy: boolean;
+  onClear?: ((id: string) => void) | undefined;
+}) {
+  const old = migrateBottles(structuredClone(item.bottles!)).legacy;
+  if (!old) return null;
+  return (
+    <p className="warning">
+      Retired sizes on record: 375ml {old["375"]} btl, 1L {old["1000"]} btl, open 1L {old.openMl}ml.
+      {onClear && (
+        <button type="button" className="text-btn" disabled={busy} onClick={() => onClear(item.id)}>
+          Clear after recounting
+        </button>
+      )}
+    </p>
+  );
+}
 function BottleActions({
   item,
   busy,
@@ -83,7 +182,7 @@ function BottleActions({
   onCheck: (id: string, pegs: number, source?: BottleSize) => void;
 }) {
   const b = item.bottles!;
-  const [source, setSource] = useState<PouringSize>(b.source === 375 ? 2000 : b.source);
+  const [source, setSource] = useState<PouringSize>(defaultSource(b));
   const [pegs, setPegs] = useState("");
   return (
     <div className="form-grid">
@@ -99,15 +198,7 @@ function BottleActions({
           </button>
         ))}
       </div>
-      <button
-        className="btn"
-        disabled={
-          busy || remainingFor(b, source) > 0 || b.sealed[String(source) as keyof BottleCounts] < 1
-        }
-        onClick={() => onOpen(item.id, source)}
-      >
-        Open New Bottle · {item.name}
-      </button>
+      <OpenBottleButton item={item} busy={busy} onOpen={onOpen} />
       {remainingFor(b, source) > 0 && (
         <div className="form-two">
           <label className="field">
@@ -145,7 +236,9 @@ export function BottleInventory({
   busy,
   onOpen,
   onCheck,
+  onClear,
 }: {
+  onClear?: (id: string) => void;
   items: Item[];
   isAdmin: boolean;
   busy: boolean;
@@ -204,6 +297,8 @@ export function BottleInventory({
                 <>
                   <p>{sealedSummary(item.bottles)}</p>
                   <p>{openSummary(item.bottles)}</p>
+                  <OpenList item={item} />
+                  <Legacy item={item} onClear={isAdmin ? onClear : undefined} busy={busy} />
                   {isAdmin && (
                     <BottleActions item={item} busy={busy} onOpen={onOpen} onCheck={onCheck} />
                   )}

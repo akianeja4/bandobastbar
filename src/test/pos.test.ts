@@ -21,8 +21,8 @@ const liquor: Item = {
   opening: 0,
   bottles: {
     ...newBottleStock(),
-    source: 1000,
-    sealed: { "90": 12, "180": 8, "375": 5, "750": 4, "1000": 2, "2000": 1 },
+    source: 2000,
+    sealed: { "90": 12, "180": 8, "750": 4, "2000": 3 },
   },
   low: 90,
   variants: [{ label: "60 ml", price: 200, ml: 60 }],
@@ -70,7 +70,7 @@ function add(s = setup(), id = "liquor") {
       itemId: id,
       variant: 0,
       note: "",
-      sources: { liquor: 1000 },
+      sources: { liquor: 2000 },
     },
     cashier,
     time,
@@ -208,7 +208,7 @@ describe("Billing and stock", () => {
     sent: 0,
     note: "",
     recipe: [],
-    sources: { liquor: 1000 },
+    sources: { liquor: 2000 },
   };
   it("adds 5% food tax", () =>
     expect(totals([{ ...line, price: 100, qty: 2, tax: 5 }]).total).toBe(210));
@@ -221,9 +221,9 @@ describe("Billing and stock", () => {
   it("deducts exact 60ml only once", () => {
     const s = add();
     const sent = applyCommand(s, { type: "send", revision: 0, table: "T1" }, cashier, time, uid);
-    expect(sent.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(940);
+    expect(sent.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(1940);
     const paid = applyCommand(sent.snapshot, settleCommand(), cashier, time, uid);
-    expect(paid.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(940);
+    expect(paid.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(1940);
   });
   it.each(["Cash", "UPI", "Card", "Split", "Credit"] as const)(
     "resets the table timer after full %s settlement and starts fresh on the next order",
@@ -253,7 +253,7 @@ describe("Billing and stock", () => {
           itemId: "liquor",
           variant: 0,
           note: "",
-          sources: { liquor: 1000 },
+          sources: { liquor: 2000 },
         },
         cashier,
         nextAt,
@@ -284,7 +284,7 @@ describe("Billing and stock", () => {
     s.catalog.items.push(cocktail);
     const r = applyCommand(add(s, "cocktail"), settleCommand(), cashier, time, uid);
     expect(r.snapshot.catalog.items.find((i) => i.id === "liquor")!.bottles!.open!.remaining).toBe(
-      940,
+      1940,
     );
   });
   it("does not return a served peg to a sealed bottle on privileged cancellation", () => {
@@ -306,7 +306,7 @@ describe("Billing and stock", () => {
     expect(() => applyCommand(s, c, cashier, time, uid)).toThrow("approval");
     expect(
       applyCommand(s, c, admin, time, uid).snapshot.catalog.items[0]!.bottles!.open!.remaining,
-    ).toBe(940);
+    ).toBe(1940);
   });
   it("requires manager or Admin for discounts and reprints", () => {
     const s = add();
@@ -352,7 +352,7 @@ describe("Billing and stock", () => {
     expect(r.sale?.total).toBe(100);
     expect(r.snapshot.register.tables[1]!.started).toBe(time);
     expect(totals(r.snapshot.register.tables[1]!.lines).total).toBe(100);
-    expect(r.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(940);
+    expect(r.snapshot.catalog.items[0]!.bottles!.open!.remaining).toBe(1940);
   });
   it("requires cash tender and Khata name", () => {
     expect(() =>
@@ -398,9 +398,9 @@ describe("Billing and stock", () => {
   });
   it("rejects insufficient stock without mutating input", () => {
     const s = add();
-    s.catalog.items[0]!.bottles!.sealed["1000"] = 0;
+    s.catalog.items[0]!.bottles!.sealed["2000"] = 0;
     expect(() => applyCommand(s, settleCommand(), cashier, time, uid)).toThrow("Insufficient");
-    expect(s.catalog.items[0]!.bottles!.sealed["1000"]).toBe(0);
+    expect(s.catalog.items[0]!.bottles!.sealed["2000"]).toBe(0);
   });
   it("transfers and empties source while retaining fixed layout", () => {
     const r = applyCommand(

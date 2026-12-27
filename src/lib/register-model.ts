@@ -2,6 +2,8 @@ import { z } from "zod";
 import { memberSchema, memberBill, type Member, type BillMember } from "./membership";
 import {
   bottleSchema,
+  defaultSource,
+  migrateBottles,
   countsSchema,
   bottleSizes,
   dailyStock,
@@ -186,7 +188,15 @@ export const commandSchema = z.discriminatedUnion("type", [
     type: z.literal("openBottle"),
     id: z.string(),
     source: pouringSizeSchema,
-    pegs: finite.gt(0).max(2000 / 30).optional(),
+    pegs: finite
+      .gt(0)
+      .max(2000 / 30)
+      .optional(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("clearLegacy"),
+    id: z.string(),
   }),
   z.object({
     ...base,
@@ -314,6 +324,14 @@ export function emptySnapshot(): Snapshot {
 }
 export const privileged = (role: Role, isAdmin = false) => isAdmin || role === "manager";
 export function needsApproval(c: Command, s: Snapshot) {
+  for (const i of s.catalog.items) {
+    if (i.unit !== "ml") continue;
+    if (i.bottles) migrateBottles(i.bottles);
+    const keep = (v: { ml: number }) => v.ml !== 375 && v.ml !== 1000;
+    const variants = i.variants.filter(keep);
+    i.variants = variants.length ? variants : [{ label: "30ml peg", ml: 30, price: i.price }];
+    if (i.parcelVariants) i.parcelVariants = i.parcelVariants.filter(keep);
+  }
   const t = "table" in c ? s.register.tables.find((t) => t.id === c.table) : null;
   return (
     c.type === "discount" ||
@@ -356,6 +374,7 @@ export function applyCommand(
     "stockCounts",
     "openBottle",
     "physicalBottle",
+    "clearLegacy",
   ].includes(c.type);
   if (config && !actor.isAdmin)
     throw Error("Only designated Admin accounts can edit the menu or settings.");
@@ -368,7 +387,7 @@ export function applyCommand(
   if (t?.id === "COUNTER" && c.type !== "tableSettings" && s.register.counterOwner !== actor.id)
     throw Error("Open Counter Sale with your own account verification first.");
   const deduct = (ls: Line[]) => {
-    s.catalog.items = stockAfter(s.catalog.items, ls, time);
+    s.catalog.items = stockAfter(s.catalog.items, ls, time, actor.id);
     if (s.catalog.items.some((i) => i.unit !== "ml" && i.stock < 0))
       throw Error("Insufficient stock. Ask Admin to update inventory.");
   };
@@ -455,13 +474,15 @@ export function applyCommand(
         c.item.variants.forEach((v) => validateBottleMeasure(v.label, v.ml));
         if (!c.item.bottles) throw Error("Enter sealed bottle counts and choose a pouring source.");
         if (c.item.variants.some((v) => ![30, 60, ...bottleSizes].includes(v.ml)))
-          throw Error("Use 30ml/60ml pegs or one of the six sealed bottle sizes.");
+          throw Error("Use 30ml/60ml pegs or a 90ml, 180ml, 750ml or 2L sealed bottle.");
         const previous = s.catalog.items.find((i) => i.id === c.item.id);
         const b = c.item.bottles;
         // Open volume and daily movements may only change through stock commands.
         b.open = previous?.bottles?.open ? structuredClone(previous.bottles.open) : null;
         b.opened = { ...previous?.bottles?.opened };
         b.source = previous?.bottles?.source ?? b.source;
+        b.openedInfo = { ...previous?.bottles?.openedInfo };
+        if (previous?.bottles?.legacy) b.legacy = { ...previous.bottles.legacy };
         if (previous?.bottles) {
           const old = structuredClone(previous.bottles);
           b.daily = dailyStock(old, time);
@@ -612,12 +633,20 @@ export function applyCommand(
       if (!item || item.unit !== "ml" || !item.bottles)
         throw Error("Configure this liquor item's bottle stock first.");
       chooseSource(item.bottles, c.source);
-      openBottle(item.bottles, time, c.pegs);
+      openBottle(item.bottles, time, c.pegs, actor.id);
       action =
         c.pegs === undefined
           ? `Opened pouring bottle: ${item.name} · ${openSummary(item.bottles)}`
           : `Added open bottle: ${item.name} · ${sizeName(c.source)} · ${c.pegs} pegs of 30ml`;
       if (c.pegs !== undefined) message = "Open bottle saved with its remaining pegs.";
+      break;
+    }
+    case "clearLegacy": {
+      const item = s.catalog.items.find((i) => i.id === c.id);
+      const old = item?.bottles?.legacy;
+      if (!item || !old) throw Error("No retired-size stock to clear.");
+      action = `Cleared retired sizes: ${item.name} · 375ml ${old["375"]} btl · 1L ${old["1000"]} btl · open 1L ${old.openMl}ml`;
+      delete item.bottles!.legacy;
       break;
     }
     case "physicalBottle": {
@@ -647,7 +676,9 @@ export function applyCommand(
       const required = requiredSources(item, s.catalog.items, v.ml, label);
       const sources: NonNullable<Line["sources"]> = {};
       for (const ingredient of required) {
-        const size = c.sources?.[ingredient.id];
+        const size =
+          c.sources?.[ingredient.id] ??
+          (ingredient.bottles ? defaultSource(ingredient.bottles) : undefined);
         if (!size || !pouringSizes.includes(size))
           throw Error(`Select Source Bottle for ${ingredient.name}.`);
         if (

@@ -1,3 +1,4 @@
+import { OpenBottleButton } from "./bottle-inventory";
 import { useState } from "react";
 import { Search, Minus, Plus, Check, LockKeyhole } from "lucide-react";
 import {
@@ -26,7 +27,7 @@ function OpenBottleEntry({
   onOpen: (id: string, source: PouringSize, pegs: number) => Promise<unknown>;
 }) {
   const b = item.bottles!;
-  const [source, setSource] = useState<PouringSize>(b.source === 375 ? 2000 : b.source);
+  const [source, setSource] = useState<PouringSize>(b.sealed["2000"] > 0 ? 2000 : 750);
   const [pegs, setPegs] = useState("");
   const [error, setError] = useState("");
   const amount = Number(pegs);
@@ -48,8 +49,8 @@ function OpenBottleEntry({
     <details className="open-bottle-entry">
       <summary>Add open bottle with remaining pegs</summary>
       <p>
-        Move one sealed bottle into open stock and enter what is actually left. Pegs are measured
-        as 30ml; half pegs are allowed.
+        Move one sealed bottle into open stock and enter what is actually left. Pegs are measured as
+        30ml; half pegs are allowed.
       </p>
       <div className="modifier-options" aria-label={`${item.name} open bottle size`}>
         {pouringSizes.map((size) => (
@@ -100,8 +101,8 @@ function OpenBottleEntry({
       </small>
       {current > 0 && (
         <p className="warning">
-          Finish or physically check the existing {sizeName(source)} bottle before adding another
-          of this size.
+          Finish or physically check the existing {sizeName(source)} bottle before adding another of
+          this size.
         </p>
       )}
       {sealed < 1 && <p className="warning">No sealed {sizeName(source)} bottle is available.</p>}
@@ -123,6 +124,7 @@ export function QuickStock({
   onSearch,
   onSave,
   onOpen,
+  onOpenFull,
   onEdit,
 }: {
   items: Item[];
@@ -133,6 +135,7 @@ export function QuickStock({
   onSearch: (value: string) => void;
   onSave: (changes: Change[]) => Promise<unknown>;
   onOpen: (id: string, source: PouringSize, pegs: number) => Promise<unknown>;
+  onOpenFull: (id: string, source: PouringSize) => void;
   onEdit: (item: Item) => void;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -353,7 +356,10 @@ export function QuickStock({
           )}
           {item.bottles && <p className="stock-open-balance">{openSummary(item.bottles)}</p>}
           {isAdmin && item.bottles && (
-            <OpenBottleEntry item={item} busy={busy} onOpen={onOpen} />
+            <>
+              <OpenBottleButton item={item} busy={busy} onOpen={onOpenFull} />
+              <OpenBottleEntry item={item} busy={busy} onOpen={onOpen} />
+            </>
           )}
         </article>
       ))}

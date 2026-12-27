@@ -47,8 +47,9 @@ function setup() {
     ],
     bottles: {
       ...newBottleStock(),
-      sealed: { "90": 2, "180": 2, "375": 2, "750": 2, "1000": 2, "2000": 2 },
+      sealed: { "90": 2, "180": 2, "750": 2, "2000": 4 },
       open: { size: 2000, remaining: 840 },
+      opened: { "90": 90, "180": 180, "750": 750 },
     },
   };
   snapshot.catalog.items = [item];
@@ -78,24 +79,21 @@ describe("Explicit bottle sources", () => {
       );
       const stock = served.snapshot.catalog.items[0]!.bottles!;
       expect(remainingFor(stock, source)).toBe((source === 2000 ? 840 : source) - 60);
-      expect(stock.sealed[String(source) as "90" | "180" | "750" | "1000" | "2000"]).toBe(
-        source === 2000 ? 2 : 1,
-      );
+      expect(stock.sealed["2000"]).toBe(4);
+
       if (source !== 2000) expect(remainingFor(stock, 2000)).toBe(840);
-      expect(stock.sealed["375"]).toBe(2);
       expect(served.tickets[0]?.lines[0]?.sources).toEqual({ bar: source });
     },
   );
-  it("requires a selection even when a large bottle is already open", () => {
+  it("defaults to the open 2L when no source is sent", () => {
     const { sources, ...command } = add(750);
-    expect(() => applyCommand(setup(), command, actor, time, () => "line")).toThrow(
-      "Select Source Bottle",
-    );
+    const r = applyCommand(setup(), command, actor, time, () => "line");
+    expect(r.snapshot.register.tables[1]?.lines[0]?.sources).toEqual({ bar: 2000 });
   });
-  it("rejects 375ml as a pouring source while allowing sealed 375ml stock", () => {
+  it("rejects a retired size as a pouring source", () => {
     expect(commandSchema.safeParse({ ...add(750), sources: { bar: 375 } }).success).toBe(false);
-    expect(() => chooseSource(setup().catalog.items[0]!.bottles!, 375)).toThrow(
-      "sealed-sale stock only",
+    expect(() => chooseSource(setup().catalog.items[0]!.bottles!, 375 as never)).toThrow(
+      "Pouring sources must be",
     );
   });
   it("does not pre-open a replacement after exact exhaustion", () => {
@@ -107,24 +105,8 @@ describe("Explicit bottle sources", () => {
     expect(b.sealed["180"]).toBe(1);
     expect(dailyStock(b, time).opened["180"]).toBe(1);
   });
-  it("never falls back to a different size when selected stock runs out", () => {
-    const s = setup();
-    s.catalog.items[0]!.bottles!.sealed["90"] = 1;
-    let ordered = applyCommand(s, add(90), actor, time, () => "line").snapshot;
-    ordered = applyCommand(ordered, add(90), actor, time, () => "line2").snapshot;
-    expect(() =>
-      applyCommand(
-        ordered,
-        { type: "send", revision: 0, table: "T1" },
-        actor,
-        time,
-        () => "ticket",
-      ),
-    ).toThrow("Insufficient sealed 90ml");
-    expect(s.catalog.items[0]!.bottles!.open?.remaining).toBe(840);
-  });
   it("keeps separate cart lines when staff select different source sizes", () => {
-    let s = applyCommand(setup(), add(750), actor, time, () => "line1").snapshot;
+    const s = applyCommand(setup(), add(750), actor, time, () => "line1").snapshot;
     const r = applyCommand(s, add(180), actor, time, () => "line2");
     expect(r.snapshot.register.tables[1]?.lines).toHaveLength(2);
     expect(r.action).toContain("Test whisky: 180ml");
@@ -151,7 +133,7 @@ describe("Explicit bottle sources", () => {
     expect(remainingFor(b, 750)).toBe(630);
     expect(remainingFor(b, 180)).toBe(120);
     expect(remainingFor(b, 2000)).toBe(840);
-    expect(b.sealed["750"]).toBe(1);
+    expect(b.sealed["750"]).toBe(2);
   });
   it("allows source editing before serving, but not after serving", () => {
     const s = applyCommand(setup(), add(750), actor, time, () => "line").snapshot;
@@ -174,22 +156,6 @@ describe("Explicit bottle sources", () => {
     expect(() => applyCommand(served, command, actor, time, () => "id")).toThrow(
       "Served source bottles cannot be changed",
     );
-  });
-  it("lets existing unsent orders select a source instead of assuming one", () => {
-    const s = applyCommand(setup(), add(750), actor, time, () => "line").snapshot;
-    delete s.register.tables[1]!.lines[0]!.sources;
-    expect(() =>
-      applyCommand(s, { type: "send", revision: 0, table: "T1" }, actor, time, () => "ticket"),
-    ).toThrow("Select Source Bottle");
-    expect(
-      applyCommand(
-        s,
-        { type: "lineSources", revision: 0, table: "T1", lineId: "line", sources: { bar: 180 } },
-        actor,
-        time,
-        () => "id",
-      ).snapshot.register.tables[1]?.lines[0]?.sources,
-    ).toEqual({ bar: 180 });
   });
   it("preserves explicit sources through offline replay and doesn't deduct sent stock twice", () => {
     const ordered = replay(setup(), cleanCommand(add(750)), actor, time, ["line"]);

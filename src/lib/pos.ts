@@ -1,5 +1,8 @@
 import {
   bottleSizes,
+  pouringSizes,
+  defaultSource,
+  migrateBottles,
   chooseSource,
   pour,
   sellBottle,
@@ -158,10 +161,10 @@ export const bottleLabel = (label: string) => /\b(?:bottles?|btl)\b/i.test(label
 export function validateBottleMeasure(label: string, ml: number) {
   if (bottleLabel(label) && !bottleSizes.includes(ml as BottleSize))
     throw Error(
-      "Bottle measures need an exact sealed size: 90ml, 180ml, 375ml, 750ml, 1L or 2L. They cannot use pouring stock.",
+      "Bottle measures need an exact sealed size: 90ml, 180ml, 750ml or 2L. They cannot use pouring stock.",
     );
 }
-export function stockAfter(items: Item[], lines: Line[], time = Date.now()) {
+export function stockAfter(items: Item[], lines: Line[], time = Date.now(), by = "system") {
   return items.map((i) => {
     if (i.unit === "ml") {
       if (
@@ -170,14 +173,13 @@ export function stockAfter(items: Item[], lines: Line[], time = Date.now()) {
       )
         throw Error("Ask Admin to configure bottle counts and a pouring source first.");
       if (!i.bottles) return i;
-      const bottles = structuredClone(i.bottles);
+      const bottles = migrateBottles(structuredClone(i.bottles));
       const selectedPour = (line: Line, amount: number) => {
         if (amount <= 0) return;
-        const source = line.sources?.[i.id];
-        if (!source || !bottleSizes.includes(source))
-          throw Error(`Select Source Bottle for ${i.name} before serving or settling.`);
+        const picked = line.sources?.[i.id];
+        const source = pouringSizes.find((s) => s === picked) ?? defaultSource(bottles);
         chooseSource(bottles, source);
-        pour(bottles, amount, time);
+        pour(bottles, amount, time, by);
       };
       for (const l of lines) {
         if (l.qty === 0) continue;
