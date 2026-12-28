@@ -298,7 +298,7 @@ export async function exportExcel(sales: Sale[]) {
     sheet.addRow([
       sale.id,
       sale.table,
-      new Date(sale.time).toISOString(),
+      istDateTime(sale.time),
       sale.total,
       sale.tax,
       sale.payments.map((p) => p.method + ": " + p.amount).join("; "),
@@ -347,4 +347,9 @@ export function bottleShortage(items: Item[], pending: Line[], added: Line) {
     const open = pouringSizes.reduce((n, size) => n + remainingFor(b, size), 0);
     return (need.get(i.id) ?? 0) > open;
   });
+}
+
+/** Date and time in India Standard Time, whatever the device is set to. */
+export function istDateTime(time: number) {
+  return new Date(time).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
 }

@@ -74,6 +74,7 @@ import {
   sourceSummary,
   requiredSources,
   bottleShortage,
+  istDateTime,
 } from "@/lib/pos";
 import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
 import { setupOfflineShell } from "@/lib/offline";
@@ -948,7 +949,7 @@ export function POSConsole({
             ...all.map((s) => [
               s.id,
               s.table,
-              new Date(s.time).toISOString(),
+              istDateTime(s.time),
               s.total,
               s.tax,
               s.payments.map((p) => p.method + ": " + p.amount).join("; "),
@@ -991,7 +992,7 @@ export function POSConsole({
             l.user_email ?? "",
             l.assigned_role ?? "",
             l.action,
-            l.created_at,
+            istDateTime(Date.parse(l.created_at)),
           ]),
         ]),
         "counter-access-logs.csv",
@@ -1811,8 +1812,7 @@ export function POSConsole({
                           {s.id.slice(0, 18)} · {s.table}
                         </b>
                         <small>
-                          {new Date(s.time).toLocaleString("en-IN")} ·{" "}
-                          {s.payments.map((p) => p.method).join(" + ")}
+                          {istDateTime(s.time)} · {s.payments.map((p) => p.method).join(" + ")}
                           {s.member && (
                             <>
                               {" "}
@@ -2073,7 +2073,7 @@ export function POSConsole({
                     <div className="data-row" key={i}>
                       <div>
                         <b>{c.note}</b>
-                        <small>{new Date(c.time).toLocaleString()}</small>
+                        <small>{istDateTime(c.time)}</small>
                       </div>
                       <strong>{money(c.amount)}</strong>
                     </div>
@@ -2087,7 +2087,11 @@ export function POSConsole({
                   {register.closes.map((c) => (
                     <div className="data-row" key={c.time}>
                       <div>
-                        <b>{new Date(c.time).toLocaleDateString()}</b>
+                        <b>
+                          {new Date(c.time).toLocaleDateString("en-IN", {
+                            timeZone: "Asia/Kolkata",
+                          })}
+                        </b>
                         <small>
                           Expected {money(c.expected)} · Counted {money(c.actual)}
                         </small>
@@ -2226,7 +2230,7 @@ export function POSConsole({
                           <b>{e.status}</b>
                           <small>{e.reason}</small>
                           <small>
-                            {e.device_timestamp} · {e.event_id}
+                            {istDateTime(Date.parse(e.device_timestamp))} · {e.event_id}
                           </small>
                         </div>
                       </div>
@@ -2286,7 +2290,7 @@ export function POSConsole({
                           <small>
                             {l.user_name} · {l.user_email} · {l.assigned_role}
                             <br />
-                            {l.created_at} · {l.user_id}
+                            {istDateTime(Date.parse(l.created_at))} · {l.user_id}
                           </small>
                         </div>
                       </div>
@@ -2302,7 +2306,8 @@ export function POSConsole({
                         <div>
                           <b>{l.action}</b>
                           <small>
-                            {l.user_name} · {l.role} · {l.created_at} · {l.user_id}
+                            {l.user_name} · {l.role} · {istDateTime(Date.parse(l.created_at))} ·{" "}
+                            {l.user_id}
                           </small>
                         </div>
                       </div>

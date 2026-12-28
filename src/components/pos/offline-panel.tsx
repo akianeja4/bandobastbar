@@ -1,3 +1,4 @@
+import { istDateTime } from "@/lib/pos";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { download, csv } from "@/lib/pos";
@@ -169,7 +170,7 @@ export function OfflinePanel({
                         e.user_email,
                         e.role,
                         e.action_type,
-                        e.device_timestamp,
+                        istDateTime(Date.parse(e.device_timestamp)),
                         e.sync_status,
                         JSON.stringify(e.payload),
                         e.reason,
@@ -189,7 +190,7 @@ export function OfflinePanel({
                   <div>
                     <b>{e.action_type}</b>
                     <small>
-                      {e.user_email} · {e.device_timestamp}
+                      {e.user_email} · {istDateTime(Date.parse(e.device_timestamp))}
                     </small>
                     <small>
                       {e.reason || e.sync_status} · {e.event_id}
