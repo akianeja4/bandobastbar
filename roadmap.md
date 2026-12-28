@@ -71,3 +71,7 @@
 - [x] Add Admin entry for open bottles by pouring size and remaining 30ml pegs, including offline replay and reconciliation.
 - [x] Clear the open Counter Sale bill (51 lines) with the counter kept open under its operator.
 - [x] Delete the three completed bills and restore the stock they consumed.
+
+# Staff password recovery
+- [x] Check managerbandobast@gmail.com existence, email confirmation and ban status.
+- [ ] Add Forgot password and public reset page with a 12-character minimum; verify success and invalid-link handling.

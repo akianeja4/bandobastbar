@@ -354,6 +354,7 @@ export function POSConsole({
   const [authPassword, setAuthPassword] = useState("");
   const [name, setName] = useState("");
   const [signup, setSignup] = useState(false);
+  const [forgotPassword, setForgotPassword] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [mode, setMode] = useState("All");
   const [ids, setIds] = useState<string[]>([]);
@@ -2778,7 +2779,14 @@ export function POSConsole({
                   setAuthBusy(true);
                   setNotice("");
                   try {
-                    if (!online) {
+                    if (forgotPassword) {
+                      if (!online) throw Error("Connect to the internet to reset your password.");
+                      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+                        redirectTo: `${window.location.origin}/reset-password`,
+                      });
+                      if (error) throw error;
+                      setNotice("If an account matches this email, a password reset link has been sent. Check your inbox and spam folder.");
+                    } else if (!online) {
                       if (signup) throw Error("New accounts must be created online.");
                       const a = await offlineLogin(email, authPassword);
                       setLocalActor(a);
@@ -2832,21 +2840,28 @@ export function POSConsole({
                   }
                 }}
               >
-                {signup && <Field label="Display name" value={name} onChange={setName} />}
+                {signup && !forgotPassword && <Field label="Display name" value={name} onChange={setName} />}
                 <Field label="Email" value={email} onChange={setEmail} type="email" />
-                <Field
+                {!forgotPassword && <Field
                   label="Account password"
                   value={authPassword}
                   onChange={setAuthPassword}
                   type="password"
-                />
+                />}
                 <button className="btn primary" disabled={authBusy}>
-                  {authBusy ? "Please wait…" : signup ? "Create account" : "Sign in"}
+                  {authBusy ? "Please wait…" : forgotPassword ? "Send reset link" : signup ? "Create account" : "Sign in"}
                 </button>
               </form>
-              <button className="text-btn" onClick={() => setSignup(!signup)}>
+              {!signup && <button className="text-btn" disabled={authBusy} onClick={() => {
+                setForgotPassword(!forgotPassword);
+                setAuthPassword("");
+                setNotice("");
+              }}>
+                {forgotPassword ? "Back to sign in" : "Forgot password"}
+              </button>}
+              {!forgotPassword && <button className="text-btn" disabled={authBusy} onClick={() => setSignup(!signup)}>
                 {signup ? "Already registered? Sign in" : "New staff? Create an account"}
-              </button>
+              </button>}
               {(signed || localActor) && (
                 <Btn
                   onClick={async () => {
