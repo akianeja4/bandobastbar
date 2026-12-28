@@ -123,7 +123,7 @@ import type { Ticket } from "@/lib/register-model";
 const isLowStock = (i: Item) =>
   i.unit === "ml"
     ? !i.bottles ||
-      bottleSizes.some((size) => i.bottles!.sealed[String(size) as keyof BottleCounts] <= i.low)
+      bottleSizes.every((size) => i.bottles!.sealed[String(size) as keyof BottleCounts] <= 1)
     : i.stock <= i.low;
 export const views = [
   "floor",
@@ -2785,7 +2785,9 @@ export function POSConsole({
                         redirectTo: `${window.location.origin}/reset-password`,
                       });
                       if (error) throw error;
-                      setNotice("If an account matches this email, a password reset link has been sent. Check your inbox and spam folder.");
+                      setNotice(
+                        "If an account matches this email, a password reset link has been sent. Check your inbox and spam folder.",
+                      );
                     } else if (!online) {
                       if (signup) throw Error("New accounts must be created online.");
                       const a = await offlineLogin(email, authPassword);
@@ -2840,28 +2842,46 @@ export function POSConsole({
                   }
                 }}
               >
-                {signup && !forgotPassword && <Field label="Display name" value={name} onChange={setName} />}
+                {signup && !forgotPassword && (
+                  <Field label="Display name" value={name} onChange={setName} />
+                )}
                 <Field label="Email" value={email} onChange={setEmail} type="email" />
-                {!forgotPassword && <Field
-                  label="Account password"
-                  value={authPassword}
-                  onChange={setAuthPassword}
-                  type="password"
-                />}
+                {!forgotPassword && (
+                  <Field
+                    label="Account password"
+                    value={authPassword}
+                    onChange={setAuthPassword}
+                    type="password"
+                  />
+                )}
                 <button className="btn primary" disabled={authBusy}>
-                  {authBusy ? "Please wait…" : forgotPassword ? "Send reset link" : signup ? "Create account" : "Sign in"}
+                  {authBusy
+                    ? "Please wait…"
+                    : forgotPassword
+                      ? "Send reset link"
+                      : signup
+                        ? "Create account"
+                        : "Sign in"}
                 </button>
               </form>
-              {!signup && <button className="text-btn" disabled={authBusy} onClick={() => {
-                setForgotPassword(!forgotPassword);
-                setAuthPassword("");
-                setNotice("");
-              }}>
-                {forgotPassword ? "Back to sign in" : "Forgot password"}
-              </button>}
-              {!forgotPassword && <button className="text-btn" disabled={authBusy} onClick={() => setSignup(!signup)}>
-                {signup ? "Already registered? Sign in" : "New staff? Create an account"}
-              </button>}
+              {!signup && (
+                <button
+                  className="text-btn"
+                  disabled={authBusy}
+                  onClick={() => {
+                    setForgotPassword(!forgotPassword);
+                    setAuthPassword("");
+                    setNotice("");
+                  }}
+                >
+                  {forgotPassword ? "Back to sign in" : "Forgot password"}
+                </button>
+              )}
+              {!forgotPassword && (
+                <button className="text-btn" disabled={authBusy} onClick={() => setSignup(!signup)}>
+                  {signup ? "Already registered? Sign in" : "New staff? Create an account"}
+                </button>
+              )}
               {(signed || localActor) && (
                 <Btn
                   onClick={async () => {
@@ -3649,7 +3669,9 @@ function ItemEditor({
           />
         )}
         <Field
-          label="Low stock threshold"
+          label={
+            item.unit === "ml" ? "Low stock threshold (not used for liquor)" : "Low stock threshold"
+          }
           value={item.low}
           onChange={(v) => change({ low: Number(v) })}
           type="number"
