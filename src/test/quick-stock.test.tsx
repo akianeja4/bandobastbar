@@ -171,13 +171,13 @@ describe("Inline stock updates", () => {
         onOpenFull={() => {}}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "750ml", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "750ml" }));
     const input = screen.getByRole("spinbutton", { name: "Test whisky remaining pegs" });
     fireEvent.change(input, { target: { value: "12.5" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add open bottle", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Add open bottle" }));
     await screen.findByText(/Cloud save failed/);
     expect(input).toHaveValue(12.5);
-    fireEvent.click(screen.getByRole("button", { name: "Add open bottle", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Add open bottle" }));
     await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
     expect(open.mock.calls[1]).toEqual(["bar", 750, 12.5]);
   });

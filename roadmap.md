@@ -68,5 +68,6 @@
 - [ ] Live membership/stock writes and prepared-device reconnect await owner use; verification did not alter real stock or add real members.
 
 # Measured open bottles and sales reset
-- [ ] Add Admin entry for open bottles by pouring size and remaining 30ml pegs, including offline replay and reconciliation.
-- [ ] Remove all sales records through the current point without changing menu, members, current stock or audit history.
+- [x] Add Admin entry for open bottles by pouring size and remaining 30ml pegs, including offline replay and reconciliation.
+- [x] Clear the open Counter Sale bill (51 lines) with the counter kept open under its operator.
+- [x] Delete the three completed bills and restore the stock they consumed.
