@@ -364,3 +364,77 @@ export function istDateTime(time: number) {
     }) + " IST (UTC+05:30)"
   );
 }
+
+/** Rows for one day's report: totals, payment methods, items sold and bills. */
+export function dailyReport(sales: Sale[], day: string) {
+  const money = (n: number) => Math.round(n * 100) / 100;
+  const payments = new Map<string, number>();
+  const items = new Map<string, { name: string; unit: string; qty: number; amount: number }>();
+  for (const sale of sales) {
+    for (const p of sale.payments) payments.set(p.method, (payments.get(p.method) ?? 0) + p.amount);
+    for (const l of sale.lines) {
+      const key = JSON.stringify([l.name, l.unit]);
+      const row = items.get(key) ?? { name: l.name, unit: l.unit, qty: 0, amount: 0 };
+      row.qty += l.qty;
+      row.amount += l.qty * l.price;
+      items.set(key, row);
+    }
+  }
+  const sum = (pick: (s: Sale) => number) => money(sales.reduce((n, s) => n + pick(s), 0));
+  return {
+    summary: [
+      ["Date (IST)", day],
+      ["Bills", sales.length],
+      ["Total sales", sum((s) => s.total)],
+      ["Tax", sum((s) => s.tax)],
+      ["Discount", sum((s) => s.discount)],
+      ["Member discount", sum((s) => s.memberDiscount ?? 0)],
+      ...[...payments].map(([method, amount]) => [`Paid by ${method}`, money(amount)]),
+    ] as (string | number)[][],
+    items: [...items.values()]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((i) => [i.name, i.unit, i.qty, money(i.amount)]),
+    bills: sales.map((s) => [
+      s.id,
+      s.table,
+      istDateTime(s.time),
+      s.total,
+      s.tax,
+      s.payments.map((p) => p.method + ": " + p.amount).join("; "),
+      s.customer,
+    ]),
+  };
+}
+export async function exportDailyReport(sales: Sale[], day: string) {
+  const { default: ExcelJS } = await import("exceljs");
+  const book = new ExcelJS.Workbook();
+  const report = dailyReport(sales, day);
+  const sheets: [string, (string | number)[][]][] = [
+    ["Summary", [["Measure", "Value"], ...report.summary]],
+    ["Items sold", [["Item", "Serving", "Qty", "Amount at menu price"], ...report.items]],
+    [
+      "Bills",
+      [["Invoice", "Table", "Date", "Total", "Tax", "Payment", "Customer"], ...report.bills],
+    ],
+  ];
+  for (const [name, rows] of sheets) {
+    const sheet = book.addWorksheet(name);
+    sheet.addRows(rows);
+    sheet.getRow(1).font = { bold: true };
+    sheet.columns.forEach((c) => {
+      c.width = 24;
+    });
+  }
+  const url = URL.createObjectURL(
+    new Blob([new Uint8Array(await book.xlsx.writeBuffer())], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `bandobast-daily-report-${day}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}

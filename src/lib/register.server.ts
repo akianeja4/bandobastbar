@@ -112,8 +112,7 @@ export async function verifyPin(a: Actor, pin: string) {
     .delete()
     .in("key", ["pin:" + a.id, "pin-day:" + a.id]);
 }
-function bounds() {
-  const day = indiaDay(Date.now());
+function bounds(day = indiaDay(Date.now())) {
   return {
     from: new Date(day + "T00:00:00+05:30").toISOString(),
     to: new Date(new Date(day + "T00:00:00+05:30").getTime() + 86400000).toISOString(),
@@ -309,7 +308,7 @@ export async function adminData(client: Client, id: string, offset: number) {
 export async function salesPage(
   client: Client,
   id: string,
-  o: { offset: number; credit: boolean; today: boolean },
+  o: { offset: number; credit: boolean; today: boolean; date?: string | undefined },
 ) {
   const a = await actor(client, id);
   if (a.role === "pending") throw Error("Staff role required.");
@@ -320,8 +319,8 @@ export async function salesPage(
     .order("created_at", { ascending: false })
     .order("id")
     .range(o.offset, o.offset + 99);
-  if (o.today) {
-    const b = bounds();
+  if (o.today || o.date) {
+    const b = bounds(o.date);
     q = q.gte("created_at", b.from).lt("created_at", b.to);
   }
   if (o.credit) q = q.contains("payload", { payments: [{ method: "Credit" }] });

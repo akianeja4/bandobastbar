@@ -51,6 +51,10 @@ export const readSales = createServerFn({ method: "GET" })
       offset: z.number().int().min(0).default(0),
       credit: z.boolean().default(false),
       today: z.boolean().default(false),
+      date: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional(),
     }),
   )
   .handler(async ({ context, data }) => {

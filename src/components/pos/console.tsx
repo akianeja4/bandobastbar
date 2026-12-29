@@ -75,6 +75,7 @@ import {
   requiredSources,
   bottleShortage,
   istDateTime,
+  exportDailyReport,
 } from "@/lib/pos";
 import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
 import { setupOfflineShell } from "@/lib/offline";
@@ -918,6 +919,34 @@ export function POSConsole({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  const istDay = (time: number) =>
+    new Date(time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const [reportDay, setReportDay] = useState(() => istDay(Date.now()));
+  async function downloadDaily() {
+    setExportBusy(true);
+    try {
+      let all: Sale[] = online
+        ? []
+        : (working?.sales ?? []).filter((s) => istDay(s.time) === reportDay);
+      while (online) {
+        const page = await salesRead({
+          data: { offset: all.length, credit: false, today: false, date: reportDay },
+        });
+        if (!page.length) break;
+        all = all.concat(page);
+      }
+      await exportDailyReport(all, reportDay);
+      setNotice(
+        online
+          ? `Daily report downloaded: ${all.length} bills.`
+          : "Daily report downloaded from this device only; it may be incomplete.",
+      );
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Could not download the report.");
+    } finally {
+      setExportBusy(false);
+    }
+  }
   async function exportInvoices(excel = false) {
     setExportBusy(true);
     try {
@@ -1876,6 +1905,24 @@ export function POSConsole({
                     device log until synced.
                   </p>
                 )}
+                <div className="data-card">
+                  <h2>Daily sales report</h2>
+                  <label className="field">
+                    <span>Date (IST)</span>
+                    <input
+                      type="date"
+                      value={reportDay}
+                      max={istDay(Date.now())}
+                      onChange={(e) => setReportDay(e.target.value)}
+                    />
+                  </label>
+                  <Btn
+                    disabled={!can || exportBusy || !reportDay}
+                    onClick={() => void downloadDaily()}
+                  >
+                    <Download size={16} /> Download daily report
+                  </Btn>
+                </div>
                 <div className="report-stats">
                   <div className="metric">
                     <small>TOTAL SALES · TODAY</small>
@@ -2276,8 +2323,7 @@ export function POSConsole({
                   </div>
                   <div className="data-card">
                     <h2>
-                      Counter Access Log{" "}
-                      <span className="muted">Immutable · IST (UTC+05:30)</span>
+                      Counter Access Log <span className="muted">Immutable · IST (UTC+05:30)</span>
                     </h2>
                     <Btn disabled={exportBusy} onClick={() => void exportLogs()}>
                       <Download size={16} /> Export Counter CSV
