@@ -117,6 +117,7 @@ import {
   type PouringSize,
   pouringSizes,
 } from "@/lib/bottle-stock";
+import { DailyZReport } from "./daily-z-report";
 import { BottleInventory, OpenBottleButton, bottleSheetRows } from "./bottle-inventory";
 import { QuickStock } from "./quick-stock";
 import { Memberships, MemberLookup } from "./memberships";
@@ -922,7 +923,8 @@ export function POSConsole({
   const istDay = (time: number) =>
     new Date(time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const [reportDay, setReportDay] = useState(() => istDay(Date.now()));
-  async function downloadDaily() {
+  const [zReport, setZReport] = useState<{ day: string; sales: Sale[] } | null>(null);
+  async function downloadDaily(pdf = false) {
     setExportBusy(true);
     try {
       let all: Sale[] = online
@@ -934,6 +936,10 @@ export function POSConsole({
         });
         if (!page.length) break;
         all = all.concat(page);
+      }
+      if (pdf) {
+        setZReport({ day: reportDay, sales: all });
+        return;
       }
       await exportDailyReport(all, reportDay);
       setNotice(
@@ -1918,9 +1924,15 @@ export function POSConsole({
                   </label>
                   <Btn
                     disabled={!can || exportBusy || !reportDay}
+                    onClick={() => void downloadDaily(true)}
+                  >
+                    <Download size={16} /> Daily report (PDF)
+                  </Btn>
+                  <Btn
+                    disabled={!can || exportBusy || !reportDay}
                     onClick={() => void downloadDaily()}
                   >
-                    <Download size={16} /> Download daily report
+                    <Download size={16} /> Excel
                   </Btn>
                 </div>
                 <div className="report-stats">
@@ -2699,6 +2711,17 @@ export function POSConsole({
             ×
           </button>
         </div>
+      )}
+      {zReport && (
+        <DailyZReport
+          day={zReport.day}
+          sales={zReport.sales}
+          items={catalog.items}
+          register={snapshot.register}
+          name={catalog.settings.name}
+          float={catalog.settings.float}
+          onClose={() => setZReport(null)}
+        />
       )}
       <Dialog open={!!shortage} onOpenChange={(o) => !o && setShortage(null)}>
         <DialogContent className="pos-dialog">
