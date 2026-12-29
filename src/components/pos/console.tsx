@@ -985,7 +985,7 @@ export function POSConsole({
       }
       download(
         csv([
-          ["User ID", "Name", "Email", "Role", "Action", "Exact server timestamp"],
+          ["User ID", "Name", "Email", "Role", "Action", "Server time — IST (UTC+05:30)"],
           ...logs.map((l) => [
             l.user_id,
             l.user_name,
@@ -2277,7 +2277,7 @@ export function POSConsole({
                   <div className="data-card">
                     <h2>
                       Counter Access Log{" "}
-                      <span className="muted">Immutable · exact server time</span>
+                      <span className="muted">Immutable · IST (UTC+05:30)</span>
                     </h2>
                     <Btn disabled={exportBusy} onClick={() => void exportLogs()}>
                       <Download size={16} /> Export Counter CSV
@@ -2300,7 +2300,10 @@ export function POSConsole({
                     )}
                   </div>
                   <div className="data-card">
-                    <h2>Edits, cancellations & audit trail</h2>
+                    <h2>
+                      Edits, cancellations & audit trail{" "}
+                      <span className="muted">IST (UTC+05:30)</span>
+                    </h2>
                     {admins.data?.audit.map((l) => (
                       <div className="data-row" key={l.id}>
                         <div>

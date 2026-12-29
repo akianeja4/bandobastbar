@@ -351,5 +351,16 @@ export function bottleShortage(items: Item[], pending: Line[], added: Line) {
 
 /** Date and time in India Standard Time, whatever the device is set to. */
 export function istDateTime(time: number) {
-  return new Date(time).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  return (
+    new Date(time).toLocaleString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true,
+    }) + " IST (UTC+05:30)"
+  );
 }
