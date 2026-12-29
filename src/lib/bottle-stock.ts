@@ -105,6 +105,21 @@ export const stockDay = (time: number) =>
 export function remainingFor(b: BottleStock, size: BottleSize) {
   return b.open?.size === size ? b.open.remaining : (b.opened?.[String(size)] ?? 0);
 }
+export type OpenBottleBalance = { size: BottleSize; remaining: number };
+/** Every open size with liquor left, including balances that are not the active pouring source. */
+export function openBottleBalances(b: BottleStock): OpenBottleBalance[] {
+  return bottleSizes
+    .map((size) => ({ size, remaining: remainingFor(b, size) }))
+    .filter((bottle) => bottle.remaining > 0);
+}
+export function sealedSoldForDay(b: BottleStock, day: string) {
+  const daily = b.daily;
+  if (!daily || daily.day !== day) return 0;
+  return bottleSizes.reduce(
+    (total, size) => total + daily.sold[String(size) as keyof BottleCounts],
+    0,
+  );
+}
 export function chooseSource(b: BottleStock, size: BottleSize) {
   if (!pouringSizes.includes(size as (typeof pouringSizes)[number]))
     throw Error("Pouring sources must be 90ml, 180ml, 750ml or 2L.");

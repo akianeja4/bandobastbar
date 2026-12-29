@@ -3,7 +3,8 @@ import { money, type Item, type Sale } from "@/lib/pos";
 import {
   bottleSizes,
   emptyCounts,
-  openSummary,
+  openBottleBalances,
+  sealedSoldForDay,
   sizeName,
   type BottleCounts,
 } from "@/lib/bottle-stock";
@@ -91,6 +92,14 @@ export function DailyZReport({
       })
       .filter((row) => row.cells.slice(2).some((n) => n !== 0));
   });
+  const sealedBottlesSold = sum(liquor.map((item) => sealedSoldForDay(item.bottles!, day)));
+  const openBottles = liquor.flatMap((item) =>
+    openBottleBalances(item.bottles!).map((bottle) => ({
+      ...bottle,
+      key: `${item.id}-${bottle.size}`,
+      name: item.name,
+    })),
+  );
   const print = () => {
     document.body.dataset["samplePrint"] = "A4";
     const style = document.createElement("style");
@@ -161,6 +170,16 @@ export function DailyZReport({
             <h3>Bottle-wise liquor movement</h3>
             {today ? (
               <>
+                <dl>
+                  <div>
+                    <dt>Sealed bottles sold</dt>
+                    <dd>{sealedBottlesSold}</dd>
+                  </div>
+                  <div>
+                    <dt>Open bottles remaining</dt>
+                    <dd>{openBottles.length}</dd>
+                  </div>
+                </dl>
                 <div className="sample-table-wrap">
                   <table>
                     <thead>
@@ -189,14 +208,34 @@ export function DailyZReport({
                     </tbody>
                   </table>
                 </div>
-                <h3>Open pouring bottles</h3>
-                {liquor
-                  .filter((i) => i.bottles!.open)
-                  .map((i) => (
-                    <p key={i.id}>
-                      {i.name}: {openSummary(i.bottles!)}
-                    </p>
-                  ))}
+                <h3>Open bottles remaining</h3>
+                {openBottles.length ? (
+                  <div className="sample-table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          {["Item", "Bottle size", "Remaining", "30ml pegs left (approx.)"].map(
+                            (h) => (
+                              <th key={h}>{h}</th>
+                            ),
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {openBottles.map((bottle) => (
+                          <tr key={bottle.key}>
+                            <td>{bottle.name}</td>
+                            <td>{sizeName(bottle.size)}</td>
+                            <td>{Math.round(bottle.remaining * 100) / 100}ml</td>
+                            <td>~{Math.floor(bottle.remaining / 30)} pegs</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p>No open bottles with liquor remaining.</p>
+                )}
               </>
             ) : (
               <p>Bottle movement is only available for today’s report.</p>

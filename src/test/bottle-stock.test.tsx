@@ -11,6 +11,8 @@ import {
   dailyStock,
   stockDay,
   openSummary,
+  openBottleBalances,
+  sealedSoldForDay,
 } from "../lib/bottle-stock";
 import { applyCommand, commandSchema, emptySnapshot, type Actor } from "../lib/register-model";
 import { BottleInventory, bottleSheetRows } from "../components/pos/bottle-inventory";
@@ -148,6 +150,20 @@ describe("Bottle-wise stock rules", () => {
         uid,
       ),
     ).toThrow("Finish");
+  });
+  it("summarizes sealed bottles sold and every open bottle balance for the report", () => {
+    const b = item().bottles!;
+    sellBottle(b, 90, 2, time);
+    sellBottle(b, 750, 1, time);
+    b.opened = { "90": 45, "750": 270 };
+    b.open = { size: 180, remaining: 120 };
+    expect(sealedSoldForDay(b, stockDay(time))).toBe(3);
+    expect(sealedSoldForDay(b, "2026-12-27")).toBe(0);
+    expect(openBottleBalances(b)).toEqual([
+      { size: 90, remaining: 45 },
+      { size: 180, remaining: 120 },
+      { size: 750, remaining: 270 },
+    ]);
   });
   it("rejects measured open bottles that are empty, over capacity or unsealed", () => {
     expect(
