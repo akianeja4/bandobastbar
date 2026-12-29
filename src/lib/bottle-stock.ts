@@ -66,12 +66,12 @@ const bottleObject = z.object({
   openedInfo: z.record(z.string(), z.object({ at: z.number(), by: z.string() })).optional(),
   sealed: countsSchema,
   source: bottleSizeSchema,
-  opened: z.record(z.string(), z.number().finite().min(0).max(2060)).optional(),
+  opened: z.record(z.string(), z.number().finite().min(0).max(2090)).optional(),
   display: z.enum(["pegs", "levels"]),
   open: z
     .object({
       size: bottleSizeSchema,
-      remaining: z.number().finite().min(0).max(2060),
+      remaining: z.number().finite().min(0).max(2090),
     })
     .nullable(),
   daily: z
@@ -179,7 +179,7 @@ export function dailyStock(b: BottleStock, time: number) {
 export function openBottle(b: BottleStock, time: number, pegs?: number, by = "system") {
   // Under one large peg, a new bottle of the same size may be opened; the leftover is carried over.
   const heel = pegs === undefined ? remainingFor(b, b.source) : 0;
-  if (b.open && b.open.remaining > 0 && !(heel > 0 && heel < 60))
+  if (b.open && b.open.remaining > 0 && !(heel > 0 && heel < 90))
     throw Error("Finish the current open bottle before opening another.");
   const remaining = pegs === undefined ? b.source + heel : Math.round(pegs * 30 * 100) / 100;
   if (pegs !== undefined && (!Number.isFinite(pegs) || pegs <= 0 || remaining > b.source))

@@ -67,13 +67,13 @@ export function requiredSources(item: Item, items: Item[], ml: number, label: st
   if (
     bottleLabel(label) ||
     bottleLabel(item.unit) ||
-    (item.unit === "ml" && bottleSizes.includes(ml as BottleSize))
+    (item.unit === "ml" && ml !== 90 && bottleSizes.includes(ml as BottleSize))
   )
     return [];
   return items.filter(
     (i) =>
       i.unit === "ml" &&
-      ((i.id === item.id && [30, 60].includes(ml)) ||
+      ((i.id === item.id && [30, 60, 90].includes(ml)) ||
         item.recipe.some((r) => r.id === i.id && r.amount > 0)),
   );
 }
@@ -188,10 +188,10 @@ export function stockAfter(items: Item[], lines: Line[], time = Date.now(), by =
         const sealedSale =
           bottleLabel(l.unit) ||
           bottleLabel(sourceItem?.unit ?? "") ||
-          (sourceItem?.unit === "ml" && bottleSizes.includes(l.ml as BottleSize));
+          (sourceItem?.unit === "ml" && l.ml !== 90 && bottleSizes.includes(l.ml as BottleSize));
         if (l.itemId === i.id) {
           validateBottleMeasure(l.unit, l.ml);
-          if (!sealedSale && (l.ml === 30 || l.ml === 60)) selectedPour(l, l.ml * l.qty);
+          if (!sealedSale && [30, 60, 90].includes(l.ml)) selectedPour(l, l.ml * l.qty);
           else sellBottle(bottles, l.ml, l.qty, time);
         }
         for (const r of sealedSale ? [] : l.recipe.filter((r) => r.id === i.id))
@@ -336,7 +336,7 @@ export function bottleShortage(items: Item[], pending: Line[], added: Line) {
     if (!item || qty <= 0) continue;
     for (const i of requiredSources(item, items, line.ml, line.unit)) {
       const recipe = line.recipe.filter((r) => r.id === i.id).reduce((n, r) => n + r.amount, 0);
-      const direct = i.id === item.id && [30, 60].includes(line.ml) ? line.ml : 0;
+      const direct = i.id === item.id && [30, 60, 90].includes(line.ml) ? line.ml : 0;
       need.set(i.id, (need.get(i.id) ?? 0) + (direct + recipe) * qty);
       if (line.itemId === added.itemId && line.ml === added.ml) used.add(i.id);
     }

@@ -2732,7 +2732,7 @@ export function POSConsole({
             if (!low || !b) return null;
             const sizes = pouringSizes.filter(
               (size) =>
-                b.sealed[String(size) as keyof BottleCounts] > 0 && remainingFor(b, size) < 60,
+                b.sealed[String(size) as keyof BottleCounts] > 0 && remainingFor(b, size) < 90,
             );
             return (
               <>

@@ -116,7 +116,7 @@ export function OpenBottleButton({
       <button
         type="button"
         className="btn"
-        disabled={busy || open >= 60 || sealed < 1}
+        disabled={busy || open >= 90 || sealed < 1}
         onClick={() => onOpen(item.id, source)}
       >
         Open Bottle

@@ -198,7 +198,7 @@ export const commandSchema = z.discriminatedUnion("type", [
     type: z.literal("editOpen"),
     id: z.string(),
     source: pouringSizeSchema,
-    ml: z.number().min(0).max(2060),
+    ml: z.number().min(0).max(2090),
     reason: z.string().trim().min(3).max(200),
   }),
   z.object({
@@ -485,7 +485,7 @@ export function applyCommand(
         c.item.variants.forEach((v) => validateBottleMeasure(v.label, v.ml));
         if (!c.item.bottles) throw Error("Enter sealed bottle counts and choose a pouring source.");
         if (c.item.variants.some((v) => ![30, 60, ...bottleSizes].includes(v.ml)))
-          throw Error("Use 30ml/60ml pegs or a 90ml, 180ml, 750ml or 2L sealed bottle.");
+          throw Error("Use 30ml/60ml/90ml pegs or a 90ml, 180ml, 750ml or 2L sealed bottle.");
         const previous = s.catalog.items.find((i) => i.id === c.item.id);
         const b = c.item.bottles;
         // Open volume and daily movements may only change through stock commands.
