@@ -1993,6 +1993,16 @@ h1 {
 .receipt {
   display: none;
 }
+.receipt-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 16px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 12px/1.5 monospace;
+}
 @media (min-width: 1500px) {
   .main-content {
     padding: 35px 35px;
@@ -2347,7 +2357,9 @@ h1 {
   }
   .receipt {
     display: block !important;
-    width: var(--receipt-width);
+    width: var(--receipt-width, 80mm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     max-width: 100%;
     background: var(--paper);
     color: var(--ink);

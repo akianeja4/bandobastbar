@@ -77,7 +77,13 @@ import {
   istDateTime,
   exportDailyReport,
 } from "@/lib/pos";
-import { connectSerial, connectUSB, openDrawer, rawPrint } from "@/lib/hardware";
+import {
+  connectSerial,
+  connectUSB,
+  openDrawer,
+  rawPrint,
+  browserPrintReceipt,
+} from "@/lib/hardware";
 import { setupOfflineShell } from "@/lib/offline";
 import { SampleEOD } from "./sample-eod";
 import { OfflinePanel } from "./offline-panel";
@@ -352,6 +358,7 @@ export function POSConsole({
   const [offlinePanel, setOfflinePanel] = useState(false);
   const [samplePreview, setSamplePreview] = useState(false);
   const [connected, setConnected] = useState("");
+  const [receiptText, setReceiptText] = useState("");
   const [now, setNow] = useState(0);
   const [email, setEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
@@ -635,18 +642,16 @@ export function POSConsole({
           ]
         : []),
     ].join("\n");
+    setReceiptText(text);
     if (connected) {
-      void rawPrint(text).catch((e) => setNotice(e instanceof Error ? e.message : "Print failed"));
-      return;
+      void rawPrint(text).catch((e) => {
+        setNotice(e instanceof Error ? e.message : "Print failed");
+        setModal("receiptPreview");
+      });
+      return text;
     }
-    const el = document.getElementById("receipt");
-    if (el) {
-      el.textContent = text;
-      el.style.whiteSpace = "pre-wrap";
-      el.style.width = catalog.settings.width + "mm";
-      document.documentElement.style.setProperty("--receipt-width", catalog.settings.width + "mm");
-      window.print();
-    }
+    setModal("receiptPreview");
+    return text;
   }
   const mutation = useMutation({
     networkMode: "always",
@@ -710,16 +715,21 @@ export function POSConsole({
       setPassword("");
       setNotice(r.message);
       invalidate();
-      for (const t of r.tickets)
-        ticket(
-          t.kind,
-          /^T\d+$/.test(t.table) ? tableName(t.table) : t.table,
-          t.lines,
-          t.discount ?? table?.discount ?? 0,
-          false,
-          t.member,
-          t.charged,
-        );
+      const receiptCopies = r.tickets
+        .map((t) =>
+          ticket(
+            t.kind,
+            /^T\d+$/.test(t.table) ? tableName(t.table) : t.table,
+            t.lines,
+            t.discount ?? table?.discount ?? 0,
+            false,
+            t.member,
+            t.charged,
+          ),
+        )
+        .filter((text): text is string => !!text);
+      if (receiptCopies.length > 1)
+        setReceiptText(receiptCopies.join("\n\n------------------------------\n\n"));
       if (r.pulse) {
         if (connected)
           void openDrawer(r.snapshot.catalog.settings.drawerPin)
@@ -2702,7 +2712,10 @@ export function POSConsole({
           </button>
         </footer>
       </div>
-      <div id="receipt" className="receipt" />
+      <div id="receipt" className="receipt">
+        {receiptText ||
+          "No receipt selected.\nClose this print window. Use Print bill or Reprint in the POS, then Print / Save as PDF in Receipt preview.\nFor a printer check, open Connect printer and choose Browser print test."}
+      </div>
       {notice && !modal && (
         <div className="toast" role="status">
           <Check size={18} />
@@ -2771,6 +2784,7 @@ export function POSConsole({
               {
                 auth: "Staff sign in",
                 printer: "Connect printer",
+                receiptPreview: "Receipt preview",
                 pin: "Staff PIN verification",
                 approval: "Staff PIN approval",
                 variant: item?.name,
@@ -2804,6 +2818,38 @@ export function POSConsole({
                 ×
               </button>
             </div>
+          )}
+          {modal === "receiptPreview" && (
+            <>
+              <p className="fineprint">
+                Check the receipt below, then select your installed receipt printer in the browser
+                print window. Paper width: {catalog.settings.width}mm.
+              </p>
+              <pre className="receipt-preview">{receiptText}</pre>
+              <Btn
+                primary
+                onClick={() => {
+                  try {
+                    browserPrintReceipt(receiptText, catalog.settings.width);
+                  } catch (e) {
+                    setNotice(e instanceof Error ? e.message : "Could not open print preview.");
+                  }
+                }}
+              >
+                Print / Save as PDF
+              </Btn>
+              {connected && (
+                <Btn
+                  onClick={() =>
+                    void rawPrint(receiptText)
+                      .then(() => setNotice("Receipt sent to printer."))
+                      .catch((e) => setNotice(e instanceof Error ? e.message : "Print failed"))
+                  }
+                >
+                  Retry direct print
+                </Btn>
+              )}
+            </>
           )}
           {modal === "printer" && (
             <>
@@ -2845,6 +2891,32 @@ export function POSConsole({
                 {connected ? connected + " printer connected" : "No direct printer connected"}.
                 Browser printing is still available; it cannot open the cash drawer.
               </p>
+              <Btn
+                onClick={() => {
+                  setReceiptText(
+                    `${catalog.settings.name}\nPRINTER TEST — NOT A SALE\n${istDateTime(Date.now())}\nPaper width: ${catalog.settings.width}mm\n1234567890\nThank you!`,
+                  );
+                  setNotice("");
+                  setModal("receiptPreview");
+                }}
+              >
+                Browser print test
+              </Btn>
+              {receiptText && (
+                <Btn onClick={() => setModal("receiptPreview")}>Preview last receipt</Btn>
+              )}
+              {connected && (
+                <Btn
+                  onClick={() => {
+                    setConnected("");
+                    setNotice(
+                      "Browser printing selected. Choose your installed printer when printing a receipt.",
+                    );
+                  }}
+                >
+                  Use browser printing
+                </Btn>
+              )}
             </>
           )}
           {modal === "auth" && (
