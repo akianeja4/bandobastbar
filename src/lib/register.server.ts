@@ -328,7 +328,12 @@ export async function salesPage(
   if (error) throw Error("Could not load invoices.");
   return (data ?? []).map((r) => r.payload as unknown as Sale);
 }
-export async function collect(client: Client, id: string, saleId: string) {
+export async function collect(
+  client: Client,
+  id: string,
+  saleId: string,
+  method: "Cash" | "UPI" = "UPI",
+) {
   const a = await actor(client, id);
   if (a.role === "pending" || a.role === "captain") throw Error("Cashier access required.");
   const db = await adminClient();
@@ -337,9 +342,10 @@ export async function collect(client: Client, id: string, saleId: string) {
     _user_id: id,
     _name: a.name,
     _role: a.role,
+    _method: method,
   });
   if (error) throw Error("Could not collect this due. It may already be settled.");
-  return { ok: true };
+  return { ok: true, method };
 }
 export async function membershipReport(client: Client, id: string) {
   const a = await actor(client, id);

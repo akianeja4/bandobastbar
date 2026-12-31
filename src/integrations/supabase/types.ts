@@ -430,10 +430,26 @@ export type Database = {
         }
         Returns: undefined
       }
-      pos_collect_due: {
-        Args: { _id: string; _name: string; _role: string; _user_id: string }
-        Returns: undefined
-      }
+      pos_collect_due:
+        | {
+            Args: {
+              _id: string
+              _name: string
+              _role: string
+              _user_id: string
+            }
+            Returns: undefined
+          }
+        | {
+            Args: {
+              _id: string
+              _method: string
+              _name: string
+              _role: string
+              _user_id: string
+            }
+            Returns: undefined
+          }
       pos_commit: {
         Args: {
           _action: string

@@ -94,3 +94,7 @@
 - [ ] Show receipt preview and add a browser printer test; preserve direct-print errors and provide fallback.
 - [ ] Check browser print contents and direct USB/serial failure handling.
 - [ ] Physical printer output awaits the owner's printer/device details and a paper test.
+
+# Cash credit collection
+- [ ] Add Cash received beside UPI received, with confirmation and matching payment/audit records.
+- [ ] Test collection methods, duplicate-collection protection, permissions and screen behavior without altering real credit bills.

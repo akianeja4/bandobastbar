@@ -63,10 +63,12 @@ export const readSales = createServerFn({ method: "GET" })
   });
 export const collectDue = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(z.object({ id: z.string().min(1).max(100) }))
+  .inputValidator(
+    z.object({ id: z.string().min(1).max(100), method: z.enum(["Cash", "UPI"]).default("UPI") }),
+  )
   .handler(async ({ context, data }) => {
     const { collect } = await import("./register.server");
-    return collect(context.supabase, context.userId, data.id);
+    return collect(context.supabase, context.userId, data.id, data.method);
   });
 export const readMemberReport = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])

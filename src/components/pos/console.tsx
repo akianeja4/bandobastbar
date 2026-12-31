@@ -799,12 +799,12 @@ export function POSConsole({
   });
   const dueMutation = useMutation({
     networkMode: "always",
-    mutationFn: (id: string) => {
+    mutationFn: ({ id, method }: { id: string; method: "Cash" | "UPI" }) => {
       if (!online) throw Error("Historical Khata collection needs online access.");
-      return dueWrite({ data: { id } });
+      return dueWrite({ data: { id, method } });
     },
-    onSuccess: () => {
-      setNotice("Khata payment recorded as received via UPI.");
+    onSuccess: (_result, { method }) => {
+      setNotice("Khata payment recorded as received via " + method + ".");
       invalidate();
     },
     onError: (e) => setNotice(e instanceof Error ? e.message : "Collection failed"),
@@ -2042,15 +2042,26 @@ export function POSConsole({
                             .reduce((n, p) => n + p.amount, 0),
                         )}
                       </strong>
-                      <Btn
-                        disabled={busy || !online}
-                        onClick={() => {
-                          if (window.confirm("Has this customer paid via UPI outside this app?"))
-                            dueMutation.mutate(s.id);
-                        }}
-                      >
-                        Record UPI received
-                      </Btn>
+                      <div className="heading-actions">
+                        {(["UPI", "Cash"] as const).map((method) => (
+                          <Btn
+                            key={method}
+                            disabled={busy || !online || !can || actor?.role === "captain"}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  method === "Cash"
+                                    ? "Have you received the full outstanding amount in cash from this customer?"
+                                    : "Has this customer paid via UPI outside this app?",
+                                )
+                              )
+                                dueMutation.mutate({ id: s.id, method });
+                            }}
+                          >
+                            {method === "Cash" ? "Record cash received" : "Record UPI received"}
+                          </Btn>
+                        ))}
+                      </div>
                     </div>
                   ))}
                   {!visibleSales?.length && (
