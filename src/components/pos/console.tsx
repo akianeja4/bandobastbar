@@ -2165,6 +2165,18 @@ export function POSConsole({
                 </div>
                 <div className="data-card">
                   <h2>Z-reports</h2>
+                  {isAdmin &&
+                    register.closes.some((c) => indiaDay(c.time) === indiaDay(Date.now())) && (
+                      <ReopenDay
+                        saved={register.closes.some(
+                          (c) => indiaDay(c.time) === indiaDay(Date.now()) && !!c.restore,
+                        )}
+                        busy={busy || !online}
+                        onReopen={(float, reason) =>
+                          send({ ...base, type: "reopenDay", float, reason })
+                        }
+                      />
+                    )}
                   {register.closes.map((c) => (
                     <div className="data-row" key={c.time}>
                       <div>
@@ -4113,5 +4125,41 @@ function ItemEditor({
         </Btn>
       </div>
     </div>
+  );
+}
+
+function ReopenDay({
+  saved,
+  busy,
+  onReopen,
+}: {
+  saved: boolean;
+  busy: boolean;
+  onReopen: (float: number, reason: string) => void;
+}) {
+  const [float, setFloat] = useState("");
+  const [reason, setReason] = useState("");
+  return (
+    <details>
+      <summary>Reopen today</summary>
+      {!saved && (
+        <label className="field">
+          <span>Opening float this morning</span>
+          <input type="number" min={0} value={float} onChange={(e) => setFloat(e.target.value)} />
+        </label>
+      )}
+      <label className="field">
+        <span>Reason</span>
+        <input value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <button
+        type="button"
+        className="btn"
+        disabled={busy || reason.trim().length < 3 || (!saved && float === "")}
+        onClick={() => onReopen(Number(float || 0), reason.trim())}
+      >
+        Reopen day
+      </button>
+    </details>
   );
 }

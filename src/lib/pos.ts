@@ -110,7 +110,17 @@ export type State = {
   audit: { id: string; time: number; staff: string; action: string }[];
   staff: Staff[];
   cash: { time: number; amount: number; note: string }[];
-  closes: { time: number; expected: number; actual: number }[];
+  closes: {
+    time: number;
+    expected: number;
+    actual: number;
+    /** What closing cleared, so an accidental close can be undone. */
+    restore?: {
+      float: number;
+      cash: { time: number; amount: number; note: string }[];
+      day: string;
+    };
+  }[];
   settings: {
     name: string;
     gstin: string;

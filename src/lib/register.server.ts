@@ -149,6 +149,7 @@ export async function execute(client: Client, id: string, c: Command) {
       "openBottle",
       "physicalBottle",
       "clearLegacy",
+      "reopenDay",
       "editOpen",
     ].includes(c.type) &&
     !(c.type === "openBottle" && c.pegs === undefined) &&

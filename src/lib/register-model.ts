@@ -203,6 +203,12 @@ export const commandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     ...base,
+    type: z.literal("reopenDay"),
+    float: z.number().min(0).max(10000000),
+    reason: z.string().trim().min(3).max(200),
+  }),
+  z.object({
+    ...base,
     type: z.literal("clearLegacy"),
     id: z.string(),
   }),
@@ -383,6 +389,7 @@ export function applyCommand(
     "openBottle",
     "physicalBottle",
     "clearLegacy",
+    "reopenDay",
     "editOpen",
   ].includes(c.type);
   // Any staff may open a full sealed bottle; measured (pegs) entries stay Admin-only.
@@ -974,9 +981,30 @@ export function applyCommand(
       }
       action = c.kind + " · " + c.note;
       break;
+    case "reopenDay": {
+      const closed = s.register.closes.find((x) => indiaDay(x.time) === day);
+      if (!closed) throw Error("Today has not been closed.");
+      s.register.closes = s.register.closes.filter((x) => x !== closed);
+      // Closes made before this update did not keep these, so Admin supplies the float.
+      s.catalog.settings.float = closed.restore?.float ?? c.float;
+      s.register.cash = [...(closed.restore?.cash ?? []), ...s.register.cash];
+      s.register.day = closed.restore?.day ?? day;
+      action = `Day reopened · counted ${closed.actual}, expected ${closed.expected} · ${c.reason}`;
+      message = "Day reopened.";
+      break;
+    }
     case "close":
       s.register.closes = [
-        { time, expected: expectedCash, actual: c.actual },
+        {
+          time,
+          expected: expectedCash,
+          actual: c.actual,
+          restore: {
+            float: s.catalog.settings.float,
+            cash: s.register.cash,
+            day: s.register.day,
+          },
+        },
         ...s.register.closes,
       ].slice(0, 31);
       s.register.cash = [];
