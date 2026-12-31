@@ -18,6 +18,7 @@ import {
   offlineLogin,
   offlineCommand,
   get,
+  rawGet,
   put,
   entries,
   publicKey,
@@ -158,7 +159,9 @@ describe("Offline access and commands", () => {
     expect(await currentPrepared()).toBeUndefined();
     expect(await get("credentials", a.id)).toBeUndefined();
     expect(await entries()).toEqual(before);
-    expect(await get("meta", "working")).toMatchObject({ snapshot: setup() });
+    // The stock record is kept, but the removed account can no longer read it.
+    expect(await rawGet("meta", "working")).toBeDefined();
+    expect(await get("meta", "working")).toBeUndefined();
     await expect(offlineLogin(a.email, "a-long-test-password")).rejects.toThrow(
       "No valid offline access",
     );

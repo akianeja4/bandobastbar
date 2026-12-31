@@ -13,9 +13,29 @@ import {
   type DeviceEvent,
   type SyncReceipt,
 } from "./offline-model";
+import {
+  forget,
+  openVault,
+  seal,
+  isSealed,
+  unseal,
+  unlockedFor,
+  type Vault,
+} from "./offline-vault";
 // Only called from browser effects/events. The working copy is explicitly requested by the owner.
 export type Verifier = { salt: Uint8Array; hash: ArrayBuffer };
-type Prepared = { lease: Lease; password: Verifier; pin: Verifier | null };
+type Prepared = { lease: Lease; password: Verifier; pin: Verifier | null; vault?: Vault };
+const PRIVATE = ["working", "todaySales"];
+const isPrivate = (store: string, key: IDBValidKey) =>
+  store === "meta" && PRIVATE.includes(String(key));
+/** Encrypts for every prepared user. Devices not yet re-prepared keep the old format. */
+async function protect(value: unknown) {
+  const readers = (await all<Prepared>("credentials")).flatMap((p) =>
+    p.vault ? [[p.lease.actor.id, p.vault.publicKey] as [string, JsonWebKey]] : [],
+  );
+  return readers.length ? seal(value, readers) : value;
+}
+export const isLocked = (p: Prepared) => !!p.vault && !unlockedFor(p.lease.actor.id);
 export type Working = { snapshot: Snapshot; report: unknown; sales: Sale[]; completeDay?: string };
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -28,6 +48,10 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 export async function get<T>(store: string, key: IDBValidKey): Promise<T | undefined> {
+  const value = await rawGet<T>(store, key);
+  return isSealed(value) ? ((await unseal(value)) as T | undefined) : value;
+}
+export async function rawGet<T>(store: string, key: IDBValidKey): Promise<T | undefined> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const t = db.transaction(store);
@@ -38,6 +62,7 @@ export async function get<T>(store: string, key: IDBValidKey): Promise<T | undef
   });
 }
 export async function put(store: string, key: IDBValidKey, value: unknown) {
+  if (isPrivate(store, key)) value = await protect(value);
   const db = await openDB();
   return new Promise<void>((resolve, reject) => {
     const t = db.transaction(store, "readwrite");
@@ -100,12 +125,20 @@ export async function publicKey() {
 }
 export async function prepareCache(lease: Lease, password: string, pin?: string) {
   const old = await get<Prepared>("credentials", lease.actor.id);
+  // Read with whoever is unlocked now, so the records can be re-encrypted for the new user too.
+  const kept = await Promise.all(PRIVATE.map((key) => get("meta", key)));
+  const vault = await openVault(lease.actor.id, password, old?.vault);
   await put("credentials", lease.actor.id, {
+    vault,
     lease,
     password: await makeVerifier(password),
     pin: pin ? await makeVerifier(pin) : lease.pinVerified ? (old?.pin ?? null) : null,
   } satisfies Prepared);
   await put("meta", "active", lease.actor.id);
+  for (const [i, key] of PRIVATE.entries()) {
+    const value = kept[i] ?? (await get("meta", key));
+    if (value !== undefined) await put("meta", key, value);
+  }
   window.dispatchEvent(new Event("pos-offline-changed"));
 }
 export async function currentPrepared() {
@@ -113,11 +146,13 @@ export async function currentPrepared() {
   return id ? await get<Prepared>("credentials", id) : undefined;
 }
 export async function lockOffline() {
+  forget();
   await put("meta", "active", null);
   window.dispatchEvent(new Event("pos-offline-changed"));
 }
 export async function invalidateOfflineAccess(userId: string) {
   // Never rewrite a signed lease with a new role. Re-prepare it online instead.
+  if (unlockedFor(userId)) forget();
   const db = await openDB();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(["credentials", "meta"], "readwrite");
@@ -168,6 +203,16 @@ export async function offlineLogin(email: string, password: string) {
       "No valid offline access on this device. Sign in online to prepare it (24-hour limit).",
     );
   await verifySecret(p, password);
+  const plain = await Promise.all(
+    PRIVATE.map(async (key) => {
+      const value = await rawGet("meta", key);
+      return isSealed(value) ? undefined : value;
+    }),
+  );
+  const vault = await openVault(p.lease.actor.id, password, p.vault);
+  if (vault !== p.vault) await put("credentials", p.lease.actor.id, { ...p, vault });
+  for (const [i, key] of PRIVATE.entries())
+    if (plain[i] !== undefined) await put("meta", key, plain[i]);
   await put("meta", "active", p.lease.actor.id);
   await navigator.locks.request("bandobast-register", () => appendNote(p.lease.actor, "Login"));
   window.dispatchEvent(new Event("pos-offline-changed"));
@@ -253,6 +298,7 @@ export async function offlineCommand(c: Command) {
     if ((await entries()).some((e) => e.sync_status === "conflict" || e.sync_status === "rejected"))
       throw Error("Sync conflicts block further device changes. Admin must review them online.");
     const w = await get<Working>("meta", "working");
+    if (!w && isLocked(p)) throw Error("Till is locked. Sign in with your offline password again.");
     if (!w) throw Error("Load the live till online before offline use.");
     if (c.type === "counter" || needsApproval(c, w.snapshot))
       await verifySecret(p, null, c.pin ?? "");
@@ -291,11 +337,12 @@ export async function offlineCommand(c: Command) {
       sales: nextSales,
       report: w.completeDay ? localReport(nextSales, time) : w.report,
     };
+    const stored = await protect(next);
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {
       const t = db.transaction(["events", "meta"], "readwrite");
       t.objectStore("events").add(e, e.event_id);
-      t.objectStore("meta").put(next, "working");
+      t.objectStore("meta").put(stored, "working");
       t.objectStore("meta").put(time, "lastEventTime");
       t.oncomplete = () => {
         db.close();

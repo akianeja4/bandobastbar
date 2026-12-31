@@ -100,6 +100,7 @@ import {
   currentPrepared,
   offlineCommand,
   offlineLogin,
+  isLocked,
   lockOffline,
   invalidateOfflineAccess,
   get,
@@ -500,7 +501,7 @@ export function POSConsole({
       setDeviceReady(true);
       setQueueCount(logs.filter((e) => e.sync_status === "queued").length);
       setConflictCount(logs.filter((e) => ["conflict", "rejected"].includes(e.sync_status)).length);
-      if (p && !validLease(p.lease, Date.now())) setLocalActor(null);
+      if (p && (!validLease(p.lease, Date.now()) || isLocked(p))) setLocalActor(null);
     };
     void load().catch(() => setDeviceReady(true));
     window.addEventListener("pos-offline-changed", load);
