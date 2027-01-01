@@ -283,7 +283,7 @@ export function QuickStock({
             <small>
               {online
                 ? "Save all edits together. Every adjustment is recorded under your name."
-                : "Prepared offline edits are queued for sync when you reconnect."}
+                : "Connect to the internet to save stock changes; offline editing is disabled."}
             </small>
           </div>
           <div className="stock-save-actions">

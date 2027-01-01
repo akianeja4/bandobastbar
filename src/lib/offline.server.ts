@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
-import { actor, verifyPassword, verifyPin } from "./register.server";
+import { actor, verifyPassword } from "./register.server";
 import {
   unsigned,
   validLease,
@@ -47,36 +47,10 @@ export async function prepare(
   id: string,
   input: { password: string; pin?: string | undefined; publicKey: Record<string, unknown> },
 ) {
-  const a = await actor(client, id);
-  if (a.role === "pending") throw Error("Active staff access required.");
-  await verifyPassword(a, input.password);
-  if (input.pin) await verifyPin(a, input.pin);
-  const key = input.publicKey;
-  if (key["kty"] !== "EC" || key["crv"] !== "P-256" || key["d"])
-    throw Error("Invalid device public key.");
-  const admin = await db();
-  const now = Date.now();
-  const expiry = now + 24 * 3600000;
-  const { data, error } = await admin
-    .from("pos_device_leases")
-    .insert({
-      user_id: id,
-      actor: a as unknown as NonNullable<Json>,
-      public_key: key as NonNullable<Json>,
-      pin_verified: !!input.pin,
-      issued_at: new Date(now).toISOString(),
-      expires_at: new Date(expiry).toISOString(),
-    })
-    .select("id")
-    .single();
-  if (error || !data) throw Error("Could not prepare offline access.");
-  return {
-    id: data.id,
-    actor: a,
-    expiresAt: expiry,
-    issuedAt: now,
-    pinVerified: !!input.pin,
-  } satisfies Lease;
+  void client;
+  void id;
+  void input;
+  throw Error("Offline device preparation is disabled. Sign in online to verify staff access.");
 }
 export async function sync(client: Client, id: string, e: DeviceEvent): Promise<SyncReceipt> {
   const uploader = await actor(client, id);

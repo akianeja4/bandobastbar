@@ -110,8 +110,8 @@ export function Memberships({
         </p>
       )}
       <p className="stock-help">
-        {members.length} members · Benefits combine with PIN-approved manual discounts. Prepared
-        devices cache the directory for offline billing.
+        {members.length} members · Benefits combine with PIN-approved manual discounts. Member
+        lookup and billing require an online connection.
       </p>
       {!found.length && (
         <div className="empty-state">

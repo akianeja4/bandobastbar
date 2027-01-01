@@ -109,4 +109,5 @@
 - [x] Bind database staff-role checks to the signed-in user's own identity; migration regression checks cover own, cross-account and unauthenticated calls.
 - [x] Keep member search in memory and strip legacy member-search address parameters; signed-in browser checks passed.
 - [x] Compilation and all 208 tests passed after these selected fixes.
-- [ ] Immediate staff revocation on disconnected devices requires an owner decision: disable offline till access, or retain the documented 24-hour offline lease limitation. Keep the finding active and preserve offline functionality pending approval.
+- [x] Disable offline sign-in, offline till commands and cached offline sales/report reads; staff must verify online after access changes. Legacy queued events remain for online review/sync.
+- [x] Added online-only revocation regression tests; prepared credentials cannot reopen cached records.

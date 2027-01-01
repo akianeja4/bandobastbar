@@ -81,7 +81,7 @@ vi.mock("../integrations/supabase/client.server", () => ({
     },
   },
 }));
-import { sync, deviceAccess } from "../lib/offline.server";
+import { sync, deviceAccess, prepare } from "../lib/offline.server";
 let privateKey: CryptoKey;
 const a: Actor = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -141,6 +141,14 @@ async function event(type = "counter"): Promise<DeviceEvent> {
   return { ...unsigned, signature: Buffer.from(sig).toString("base64") };
 }
 describe("Verified Cloud replay", () => {
+  it("does not issue new offline leases", async () => {
+    await expect(
+      prepare({} as any, a.id, {
+        password: "a-long-test-password",
+        publicKey: { kty: "EC", crv: "P-256" },
+      }),
+    ).rejects.toThrow("Offline device preparation is disabled");
+  });
   it("rejects daily PIN approvals without a PIN-verified lease", async () => {
     fake.lease.pin_verified = false;
     expect((await sync({} as any, a.id, await event("discount"))).status).toBe("rejected");

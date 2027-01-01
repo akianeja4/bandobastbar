@@ -1,14 +1,9 @@
 import type { Actor, Snapshot, Command } from "./register-model";
-import { needsApproval } from "./register-model";
 import type { Sale } from "./pos";
 import {
   canonical,
   unsigned,
-  validLease,
   cleanCommand,
-  replay,
-  expectedCash,
-  localReport,
   type Lease,
   type DeviceEvent,
   type SyncReceipt,
@@ -22,7 +17,7 @@ import {
   unlockedFor,
   type Vault,
 } from "./offline-vault";
-// Only called from browser effects/events. The working copy is explicitly requested by the owner.
+// Legacy local records are retained for reconciliation; new till access is online-only.
 export type Verifier = { salt: Uint8Array; hash: ArrayBuffer };
 type Prepared = { lease: Lease; password: Verifier; pin: Verifier | null; vault?: Vault };
 const PRIVATE = ["working", "todaySales"];
@@ -35,7 +30,6 @@ async function protect(value: unknown) {
   );
   return readers.length ? seal(value, readers) : value;
 }
-export const isLocked = (p: Prepared) => !!p.vault && !unlockedFor(p.lease.actor.id);
 export type Working = { snapshot: Snapshot; report: unknown; sales: Sale[]; completeDay?: string };
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -173,50 +167,12 @@ export async function invalidateOfflineAccess(userId: string) {
   // Keep all queued actions and working stock for reconciliation.
   window.dispatchEvent(new Event("pos-offline-changed"));
 }
-async function verifySecret(p: Prepared, password: string | null, pin?: string) {
-  const key = "attempts:" + p.lease.actor.id;
-  const attempts = await get<{ count: number; until: number }>("meta", key);
-  if (attempts && attempts.count >= 5 && attempts.until > Date.now())
-    throw Error("Too many offline attempts. Try again in 15 minutes.");
-  if (
-    (password !== null && !(await matches(password, p.password))) ||
-    (pin !== undefined && (!p.pin || !p.lease.pinVerified || !(await matches(pin, p.pin))))
-  ) {
-    await put("meta", key, {
-      count: (attempts && attempts.until > Date.now() ? attempts.count : 0) + 1,
-      until: Date.now() + 900000,
-    });
-    throw Error(
-      password === null
-        ? "Offline Counter PIN did not match or is not prepared on this device. Prepare your PIN online first."
-        : "Offline password or Counter PIN did not match. Prepare this account online first.",
-    );
-  }
-  await put("meta", key, { count: 0, until: 0 });
-}
 export async function offlineLogin(email: string, password: string) {
-  const p = (await all<Prepared>("credentials")).find(
-    (p) => p.lease.actor.email.toLowerCase() === email.toLowerCase(),
+  void email;
+  void password;
+  throw Error(
+    "Offline staff access is disabled. Connect to the internet and sign in so staff access can be verified.",
   );
-  if (!p || !validLease(p.lease, Date.now()))
-    throw Error(
-      "No valid offline access on this device. Sign in online to prepare it (24-hour limit).",
-    );
-  await verifySecret(p, password);
-  const plain = await Promise.all(
-    PRIVATE.map(async (key) => {
-      const value = await rawGet("meta", key);
-      return isSealed(value) ? undefined : value;
-    }),
-  );
-  const vault = await openVault(p.lease.actor.id, password, p.vault);
-  if (vault !== p.vault) await put("credentials", p.lease.actor.id, { ...p, vault });
-  for (const [i, key] of PRIVATE.entries())
-    if (plain[i] !== undefined) await put("meta", key, plain[i]);
-  await put("meta", "active", p.lease.actor.id);
-  await navigator.locks.request("bandobast-register", () => appendNote(p.lease.actor, "Login"));
-  window.dispatchEvent(new Event("pos-offline-changed"));
-  return p.lease.actor;
 }
 export async function entries() {
   const [events, receipts] = await Promise.all([
@@ -257,8 +213,14 @@ export async function syncCounts() {
         next.continue();
       };
     };
-    tx.oncomplete = () => { db.close(); resolve({ queued, conflicts }); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.oncomplete = () => {
+      db.close();
+      resolve({ queued, conflicts });
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
   });
 }
 async function signEvent(e: Omit<DeviceEvent, "signature">) {
@@ -310,76 +272,8 @@ export async function digest(value: string) {
     .join("");
 }
 export async function offlineCommand(c: Command) {
-  if (!navigator.locks)
-    throw Error(
-      "Offline operation needs a browser with device locking, such as current Chrome or Edge.",
-    );
-  return navigator.locks.request("bandobast-register", async () => {
-    const p = await currentPrepared();
-    if (!p || !validLease(p.lease, Date.now()))
-      throw Error("Offline access expired. Verify online again (24 hours).");
-    if ((await entries()).some((e) => e.sync_status === "conflict" || e.sync_status === "rejected"))
-      throw Error("Sync conflicts block further device changes. Admin must review them online.");
-    const w = await get<Working>("meta", "working");
-    if (!w && isLocked(p)) throw Error("Till is locked. Sign in with your offline password again.");
-    if (!w) throw Error("Load the live till online before offline use.");
-    if (c.type === "counter" || needsApproval(c, w.snapshot))
-      await verifySecret(p, null, c.pin ?? "");
-    const ids = Array.from({ length: 10 }, () => crypto.randomUUID());
-    const time = Math.max(Date.now(), ((await get<number>("meta", "lastEventTime")) ?? 0) + 1);
-    if (
-      c.type === "close" &&
-      w.completeDay !== new Date(time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
-    )
-      throw Error(
-        "Prepare this device online with today's complete invoices before offline cash close.",
-      );
-    const r = replay(
-      w.snapshot,
-      c,
-      p.lease.actor,
-      time,
-      ids,
-      expectedCash(w.snapshot, w.sales, time),
-    );
-    const e = await signEvent({
-      event_id: crypto.randomUUID(),
-      lease_id: p.lease.id,
-      user_id: p.lease.actor.id,
-      user_email: p.lease.actor.email,
-      role: p.lease.actor.role,
-      action_type: r.action,
-      device_timestamp: new Date(time).toISOString(),
-      previous_hash: (await get<string>("meta", "head")) ?? "",
-      payload: { command: cleanCommand(c), ids },
-    });
-    const nextSales = r.sale ? [r.sale, ...w.sales] : w.sales;
-    const next = {
-      ...w,
-      snapshot: r.snapshot,
-      sales: nextSales,
-      report: w.completeDay ? localReport(nextSales, time) : w.report,
-    };
-    const stored = await protect(next);
-    const db = await openDB();
-    await new Promise<void>((resolve, reject) => {
-      const t = db.transaction(["events", "meta"], "readwrite");
-      t.objectStore("events").add(e, e.event_id);
-      t.objectStore("meta").put(stored, "working");
-      t.objectStore("meta").put(time, "lastEventTime");
-      t.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      t.onerror = () => reject(t.error);
-    });
-    await put("meta", "head", await digest(unsigned(e)));
-    window.dispatchEvent(new Event("pos-offline-changed"));
-    return {
-      ...r,
-      message:
-        r.message.replaceAll("Cloud", "device").replaceAll("online", "offline") +
-        " Queued for sync.",
-    };
-  });
+  void c;
+  throw Error(
+    "Offline till changes are disabled. Connect to the internet and sign in so staff access can be verified.",
+  );
 }

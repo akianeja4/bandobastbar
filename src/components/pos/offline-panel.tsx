@@ -2,29 +2,22 @@ import { istDateTime } from "@/lib/pos";
 import { useCallback, useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { download, csv } from "@/lib/pos";
-import { entries, put, publicKey, prepareCache } from "@/lib/offline-store";
-import type { Lease, SyncReceipt } from "@/lib/offline-model";
+import { entries, put } from "@/lib/offline-store";
+import type { SyncReceipt } from "@/lib/offline-model";
 export function OfflinePanel({
   onClose,
-  onPrepare,
   onReview,
   onReload,
   admin,
   online,
 }: {
   onClose: () => void;
-  onPrepare: (input: {
-    password: string;
-    pin?: string;
-    publicKey: Record<string, unknown>;
-  }) => Promise<Lease>;
   onReview: (ids: string[], password: string) => Promise<void>;
   onReload: () => Promise<void>;
   admin: boolean;
   online: boolean;
 }) {
   const [password, setPassword] = useState("");
-  const [pin, setPin] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [logs, setLogs] = useState<Awaited<ReturnType<typeof entries>>>([]);
@@ -36,32 +29,17 @@ export function OfflinePanel({
     if (!admin) return;
     let active = true;
     void entries().then(
-      (records) => { if (active) setLogs(records); },
-      () => { if (active) setNotice("Could not load the local action log."); },
+      (records) => {
+        if (active) setLogs(records);
+      },
+      () => {
+        if (active) setNotice("Could not load the local action log.");
+      },
     );
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [admin, logVersion]);
-  async function prepare() {
-    setBusy(true);
-    try {
-      const key = await publicKey();
-      const lease = await onPrepare({
-        password,
-        ...(pin ? { pin } : {}),
-        publicKey: key as Record<string, unknown>,
-      });
-      await prepareCache(lease, password, pin || undefined);
-      setPassword("");
-      setPin("");
-      setNotice(
-        "This staff account is prepared for 24 hours. Each staff member must prepare separately. Verify a Counter PIN here before offline cashier access.",
-      );
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Preparation failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
   const review = async () => {
     if (!admin) return;
     if (
@@ -105,41 +83,23 @@ export function OfflinePanel({
       }}
     >
       <DialogContent className="pos-dialog">
-        <DialogTitle>Offline device & sync conflicts</DialogTitle>
+        <DialogTitle>Offline sync & conflicts</DialogTitle>
         <DialogDescription>
-          24-hour offline verification. Device owners can alter local data; Cloud rechecks roles and
-          totals on sync.
+          Offline till access is disabled. Connect to the internet and sign in so staff access can
+          be verified before viewing records or making changes. Existing queued actions remain on
+          this device for online sync and Admin review.
         </DialogDescription>
-        <label className="field">
-          <span>Your account password (12+ characters)</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Your Counter PIN (optional; required for offline cashiers)</span>
-          <input
-            type="password"
-            inputMode="numeric"
-            maxLength={4}
-            value={pin}
-            onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-          />
-        </label>
-        <button
-          className="btn primary"
-          disabled={busy || !online || password.length < 12}
-          onClick={() => void prepare()}
-        >
-          Prepare this staff account offline
-        </button>
-        <p className="fineprint">
-          Open the published app online first to cache its screens. Offline reopening is disabled in
-          editor previews. Password and PIN verifiers stay on this device and are never in exports.
-          Clearing browser storage removes pending transactions. Offline staff management and
-          historical invoice/Khata edits require online access.
-        </p>
         {notice && <p role="status">{notice}</p>}
         {admin && (
           <>
+            <label className="field">
+              <span>Your account password (12+ characters)</span>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
             <h3>Local action log</h3>
             <p>
               {logs.filter((e) => e.sync_status === "queued").length} queued ·{" "}

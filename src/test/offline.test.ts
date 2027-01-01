@@ -2,14 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { indexedDB, IDBKeyRange } from "fake-indexeddb";
 import { emptySnapshot, type Actor, type Command } from "../lib/register-model";
-import {
-  validLease,
-  canonical,
-  cleanCommand,
-  replay,
-  expectedCash,
-  type Lease,
-} from "../lib/offline-model";
+import { validLease, canonical, cleanCommand, replay, type Lease } from "../lib/offline-model";
 import { newBottleStock } from "../lib/bottle-stock";
 import {
   makeVerifier,
@@ -24,9 +17,11 @@ import {
   publicKey,
   invalidateOfflineAccess,
   currentPrepared,
+  lockOffline,
 } from "../lib/offline-store";
 import { sampleSales, sampleExpected, sampleStock } from "../lib/sample-eod";
 import { blockedOfflineHost } from "../lib/offline";
+
 const a: Actor = {
   id: "11111111-1111-4111-8111-111111111111",
   email: "offline@example.test",
@@ -75,10 +70,6 @@ beforeEach(async () => {
   vi.stubGlobal("crypto", webcrypto);
   vi.stubGlobal("indexedDB", indexedDB);
   vi.stubGlobal("IDBKeyRange", IDBKeyRange);
-  Object.defineProperty(navigator, "locks", {
-    configurable: true,
-    value: { request: async (_n: string, f: () => unknown) => f() },
-  });
   for (const store of ["meta", "credentials", "events", "receipts"]) {
     await new Promise<void>((resolve, reject) => {
       const request = indexedDB.open("bandobast-offline-v1", 1);
@@ -99,71 +90,38 @@ beforeEach(async () => {
     });
   }
 });
-describe("Offline access and commands", () => {
-  it("verifies daily approval PINs offline and removes them from queued commands", async () => {
+
+describe("Online-only staff access", () => {
+  it("refuses offline sign-in even with a valid prepared lease and keeps cached sales locked", async () => {
     await prepareCache(lease(), "a-long-test-password", "1234");
     await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
-    await offlineLogin(a.email, "a-long-test-password");
-    await expect(
-      offlineCommand({ type: "discount", table: "T1", revision: 0, amount: 10, pin: "9999" }),
-    ).rejects.toThrow("did not match");
-    const result = await offlineCommand({
-      type: "discount",
-      table: "T1",
-      revision: 0,
-      amount: 10,
-      pin: "1234",
-    });
-    expect(result.snapshot.register.tables.find((t) => t.id === "T1")?.discount).toBe(10);
-    const event = (await entries()).find((e) => e.payload.command.type === "discount");
-    expect(event?.payload.command.pin).toBeUndefined();
-    expect(event?.payload.command.password).toBeUndefined();
+    await lockOffline();
+    await expect(offlineLogin(a.email, "a-long-test-password")).rejects.toThrow(
+      "Offline staff access is disabled",
+    );
+    expect(await currentPrepared()).toBeUndefined();
+    expect(await get("meta", "working")).toBeUndefined();
+    expect(await entries()).toHaveLength(0);
   });
-  it.each(["Opened Counter", "Manual Drawer Open"] as const)(
-    "verifies Admin PIN without a password for %s and strips credentials from events",
-    async (action) => {
-      await prepareCache(lease(), "a-long-test-password", "1234");
-      await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
-      await offlineLogin(a.email, "a-long-test-password");
-      await expect(
-        offlineCommand({ type: "counter", revision: 0, action, pin: "9999" }),
-      ).rejects.toThrow("did not match");
-      expect(
-        (await get<{ snapshot: ReturnType<typeof setup> }>("meta", "working"))?.snapshot.revision,
-      ).toBe(0);
-      const result = await offlineCommand({ type: "counter", revision: 0, action, pin: "1234" });
-      expect(result.counterAction).toBe(action);
-      expect(result.snapshot.revision).toBe(1);
-      if (action === "Opened Counter") expect(result.snapshot.register.counterOwner).toBe(a.id);
-      else expect(result.pulse).toBe(true);
-      const e = (await entries()).find((e) => e.action_type === action);
-      expect(e?.payload.command).toMatchObject({ pin: "" });
-      expect(e?.payload.command.password).toBeUndefined();
-    },
-  );
-  it("requires a prepared PIN for Admin drawer access, not just a cached password", async () => {
-    await prepareCache({ ...lease(), pinVerified: false }, "a-long-test-password");
+  it("refuses offline commands without changing local records", async () => {
+    await prepareCache(lease(), "a-long-test-password", "1234");
     await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
-    await offlineLogin(a.email, "a-long-test-password");
+    const before = JSON.stringify(await rawGet("meta", "working"));
     await expect(
-      offlineCommand({ type: "counter", revision: 0, action: "Manual Drawer Open", pin: "1234" }),
-    ).rejects.toThrow("did not match");
+      offlineCommand({ type: "discount", table: "T1", revision: 0, amount: 10, pin: "1234" }),
+    ).rejects.toThrow("Offline till changes are disabled");
+    expect(JSON.stringify(await rawGet("meta", "working"))).toBe(before);
+    expect(await entries()).toHaveLength(0);
   });
   it("invalidates changed staff access without removing queued actions or stock", async () => {
     await prepareCache(lease(), "a-long-test-password");
     await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
-    await offlineLogin(a.email, "a-long-test-password");
-    const before = await entries();
-    expect(before).toHaveLength(1);
     await invalidateOfflineAccess(a.id);
     expect(await currentPrepared()).toBeUndefined();
     expect(await get("credentials", a.id)).toBeUndefined();
-    expect(await entries()).toEqual(before);
-    // The stock record is kept, but the removed account can no longer read it.
     expect(await rawGet("meta", "working")).toBeDefined();
-    expect(await get("meta", "working")).toBeUndefined();
     await expect(offlineLogin(a.email, "a-long-test-password")).rejects.toThrow(
-      "No valid offline access",
+      "Offline staff access is disabled",
     );
   });
   it("leaves a different staff member's prepared access intact", async () => {
@@ -171,6 +129,9 @@ describe("Offline access and commands", () => {
     await invalidateOfflineAccess("another-user");
     expect((await currentPrepared())?.lease.actor.id).toBe(a.id);
   });
+});
+
+describe("Pure offline replay safeguards", () => {
   it("expires precisely after the user-selected 24 hours", () => {
     const l = { ...lease(), issuedAt: time, expiresAt: time + 86400000 };
     expect(validLease(l, time + 86399999)).toBe(true);
@@ -197,75 +158,6 @@ describe("Offline access and commands", () => {
     expect(await matches("a-long-test-password", x)).toBe(true);
     expect(await matches("wrong-password", x)).toBe(false);
   });
-  it("denies unprepared and expired offline logins", async () => {
-    await expect(offlineLogin(a.email, "a-long-test-password")).rejects.toThrow(
-      "No valid offline access",
-    );
-    const l = lease();
-    l.expiresAt = Date.now() - 1;
-    await prepareCache(l, "a-long-test-password", "1234");
-    await expect(offlineLogin(a.email, "a-long-test-password")).rejects.toThrow(
-      "No valid offline access",
-    );
-  });
-  it("records offline login as a queued signed event without changing the till", async () => {
-    await prepareCache(lease(), "a-long-test-password", "1234");
-    await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
-    await offlineLogin(a.email, "a-long-test-password");
-    const logs = await entries();
-    expect(logs).toHaveLength(1);
-    expect(logs[0]?.action_type).toBe("Login");
-    expect(logs[0]?.sync_status).toBe("queued");
-    expect(
-      (await get<{ snapshot: { revision: number } }>("meta", "working"))?.snapshot.revision,
-    ).toBe(0);
-    expect(logs[0]?.signature.length).toBeGreaterThan(20);
-  });
-  it("retains atomically queued counter and stock movements and uses deterministic invoice IDs", async () => {
-    await prepareCache(lease(), "a-long-test-password", "1234");
-    await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
-    const r = await offlineCommand({
-      type: "counter",
-      revision: 0,
-      action: "Opened Counter",
-      pin: "1234",
-    });
-    expect(r.snapshot.register.counterOwner).toBe(a.id);
-    await offlineCommand({
-      type: "add",
-      revision: 1,
-      table: "T1",
-      itemId: "bar",
-      sources: { bar: 2000 },
-      variant: 0,
-      note: "",
-    });
-    const sent = await offlineCommand({ type: "send", revision: 2, table: "T1" });
-    expect(sent.snapshot.catalog.items[0]?.bottles?.sealed["2000"]).toBe(1);
-    expect(sent.snapshot.catalog.items[0]?.bottles?.open?.remaining).toBe(1940);
-    const logs = await entries();
-    expect(logs).toHaveLength(3);
-    expect(logs.every((e) => e.sync_status === "queued")).toBe(true);
-    expect(JSON.stringify(logs)).not.toContain("a-long-test-password");
-    expect(logs[2]?.previous_hash).toHaveLength(64);
-  });
-  it("requires the prepared Counter PIN for cashiers", async () => {
-    const l = lease();
-    l.actor = { ...a, role: "cashier", isAdmin: false };
-    l.pinVerified = false;
-    await prepareCache(l, "a-long-test-password");
-    await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
-    await expect(
-      offlineCommand({
-        type: "counter",
-        revision: 0,
-        action: "Opened Counter",
-        pin: "1234",
-        password: "a-long-test-password",
-      }),
-    ).rejects.toThrow("did not match");
-    expect(await entries()).toHaveLength(0);
-  });
   it("does not overwrite another revision", () => {
     const s = setup();
     s.revision = 3;
@@ -279,28 +171,6 @@ describe("Offline access and commands", () => {
       ),
     ).toThrow("Admin review");
     expect(s.register.tables[1]?.lines).toHaveLength(0);
-  });
-  it("blocks further changes after a conflict", async () => {
-    await prepareCache(lease(), "a-long-test-password", "1234");
-    await put("meta", "working", { snapshot: setup(), report: {}, sales: [] });
-    await offlineLogin(a.email, "a-long-test-password");
-    const log = (await entries())[0]!;
-    await put("receipts", log.event_id, {
-      event_id: log.event_id,
-      status: "conflict",
-      reason: "stock differs",
-      revision: null,
-    });
-    await expect(
-      offlineCommand({
-        type: "add",
-        revision: 0,
-        table: "T1",
-        itemId: "bar",
-        variant: 0,
-        note: "",
-      }),
-    ).rejects.toThrow("Admin must review");
   });
   it("exports only a public device key", async () => {
     const key = await publicKey();
@@ -316,6 +186,7 @@ describe("Offline access and commands", () => {
     expect(blockedOfflineHost("preview-v2--shop.example.com")).toBe(false);
   });
 });
+
 describe("Sample report calculations", () => {
   it("balances gross minus discounts plus illustrative taxes and all payments", () => {
     expect(sampleSales.gross - sampleSales.discounts + sampleSales.gst + sampleSales.vat).toBe(

@@ -88,30 +88,20 @@ import { setupOfflineShell } from "@/lib/offline";
 import { SampleEOD } from "./sample-eod";
 import { OfflinePanel } from "./offline-panel";
 import {
-  prepareDevice,
   syncDeviceEvent,
   readSyncConflicts,
   reviewSyncConflicts,
   offlineHealth,
 } from "@/lib/offline.functions";
 import {
-  publicKey,
-  prepareCache,
-  currentPrepared,
-  offlineCommand,
-  offlineLogin,
-  isLocked,
   lockOffline,
   invalidateOfflineAccess,
-  get,
   put,
   syncCounts,
   pendingEvents,
   appendNote,
-  type Working,
 } from "@/lib/offline-store";
-import { validLease, type SyncReceipt } from "@/lib/offline-model";
-import type { Actor } from "@/lib/register-model";
+import type { SyncReceipt } from "@/lib/offline-model";
 import {
   bottleSizes,
   defaultSource,
@@ -128,7 +118,7 @@ import { DailyZReport } from "./daily-z-report";
 import { BottleInventory, OpenBottleButton, bottleSheetRows } from "./bottle-inventory";
 import { QuickStock } from "./quick-stock";
 import { Memberships, MemberLookup } from "./memberships";
-import { memberBill, memberLinePrice, localMemberReport, type BillMember } from "@/lib/membership";
+import { memberBill, memberLinePrice, type BillMember } from "@/lib/membership";
 import type { Ticket } from "@/lib/register-model";
 const isLowStock = (i: Item) =>
   i.unit === "ml"
@@ -350,8 +340,6 @@ export function POSConsole({
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState<Command | null>(null);
   const [online, setOnline] = useState(true);
-  const [localActor, setLocalActor] = useState<Actor | null>(null);
-  const [working, setWorking] = useState<Working | null>(null);
   const [deviceReady, setDeviceReady] = useState(false);
   const [queueCount, setQueueCount] = useState(0);
   const [conflictCount, setConflictCount] = useState(0);
@@ -387,7 +375,6 @@ export function POSConsole({
   const [adminOffset, setAdminOffset] = useState(0);
   const [exportBusy, setExportBusy] = useState(false);
   const [tableSeats, setTableSeats] = useState("4");
-  const prepare = useServerFn(prepareDevice);
   const syncEvent = useServerFn(syncDeviceEvent);
   const health = useServerFn(offlineHealth);
   const conflictRead = useServerFn(readSyncConflicts);
@@ -406,13 +393,7 @@ export function POSConsole({
     retry: false,
     refetchInterval: 30000,
   });
-  const useLocal = !!localActor && (!online || queueCount > 0 || conflictCount > 0);
-  const data =
-    useLocal && working
-      ? { actor: localActor, snapshot: working.snapshot, report: working.report }
-      : !online
-        ? undefined
-        : query.data;
+  const data = online ? query.data : undefined;
   const actor = data?.actor;
   const can = !!actor && actor.role !== "pending";
   const isAdmin = actor?.isAdmin === true;
@@ -435,20 +416,14 @@ export function POSConsole({
     enabled: signed && online && can && (view === "bills" || view === "reports"),
     retry: false,
   });
-  const visibleSales = online
-    ? sales.data
-    : working?.sales
-        .filter((s) => view !== "reports" || s.payments.some((p) => p.method === "Credit"))
-        .slice(offset, offset + 100);
+  const visibleSales = online ? sales.data : undefined;
   const membershipTotals = useQuery({
     queryKey: ["member-report"],
     queryFn: () => memberReportRead(),
     enabled: signed && online && can && view === "reports",
     retry: false,
   });
-  const memberRows = online
-    ? (membershipTotals.data ?? [])
-    : localMemberReport(working?.sales ?? [], now);
+  const memberRows = online ? (membershipTotals.data ?? []) : [];
   const admins = useQuery({
     queryKey: ["admin", adminOffset],
     queryFn: () => adminRead({ data: { offset: adminOffset } }),
@@ -492,16 +467,10 @@ export function POSConsole({
   useEffect(() => {
     if (!hydrated) return;
     const load = async () => {
-      const [w, counts, p] = await Promise.all([
-        get<Working>("meta", "working"),
-        syncCounts(),
-        currentPrepared(),
-      ]);
-      setWorking(w ?? null);
+      const counts = await syncCounts();
       setDeviceReady(true);
       setQueueCount(counts.queued);
       setConflictCount(counts.conflicts);
-      if (p && (!validLease(p.lease, Date.now()) || isLocked(p))) setLocalActor(null);
     };
     void load().catch(() => setDeviceReady(true));
     window.addEventListener("pos-offline-changed", load);
@@ -512,30 +481,11 @@ export function POSConsole({
     };
   }, [hydrated]);
   useEffect(() => {
-    if (!query.data?.snapshot || !online || queueCount || conflictCount) return;
-    void (async () => {
-      const previous = await get<Working>("meta", "working");
-      const w: Working = {
-        ...(previous?.completeDay ? { completeDay: previous.completeDay } : {}),
-        snapshot: query.data!.snapshot!,
-        report: query.data!.report,
-        sales: (await get<Sale[]>("meta", "todaySales")) ?? [],
-      };
-      await put("meta", "working", w);
-      setWorking(w);
-    })();
-  }, [query.data, online, queueCount, conflictCount]);
-  useEffect(() => {
     if (!hydrated || !signed) return;
     let cancelled = false;
     const ping = async () => {
       try {
-        const p = await currentPrepared();
-        const checked = await health({ data: { ...(p ? { leaseId: p.lease.id } : {}) } });
-        if (p && !checked.leaseValid) {
-          await invalidateOfflineAccess(p.lease.actor.id);
-          if (!cancelled) setLocalActor(null);
-        }
+        await health({ data: {} });
         if (!cancelled) setOnline(true);
       } catch {
         if (!cancelled) setOnline(false);
@@ -568,16 +518,9 @@ export function POSConsole({
           count++;
         }
         if (count) setNotice("Back online — " + count + " offline actions synced");
-        if (
-          !(await pendingEvents()).length &&
-          !(await syncCounts()).conflicts
-        ) {
+        if (!(await pendingEvents()).length && !(await syncCounts()).conflicts) {
           const fresh = await read();
           qc.setQueryData(["register"], fresh);
-          const w = await get<Working>("meta", "working");
-          if (fresh.snapshot && w)
-            await put("meta", "working", { ...w, snapshot: fresh.snapshot, report: fresh.report });
-          setLocalActor(null);
         }
         window.dispatchEvent(new Event("pos-offline-changed"));
       } catch (e) {
@@ -657,7 +600,11 @@ export function POSConsole({
   const mutation = useMutation({
     networkMode: "always",
     mutationFn: async (c: Command) => {
-      if (!online || queueCount) return offlineCommand(c);
+      if (!online)
+        throw Error(
+          "Connect to the internet to use the till. Offline access is disabled so staff access can be verified.",
+        );
+      if (queueCount) throw Error("Sync pending device actions before changing the online till.");
       if ((await pendingEvents()).length)
         throw Error("Sync pending device actions before changing the online till.");
       const r = await cmd({ data: c });
@@ -668,43 +615,7 @@ export function POSConsole({
       return r;
     },
     onSuccess: async (r, c) => {
-      if (online && c.password) {
-        try {
-          const lease = await prepare({
-            data: {
-              password: c.password,
-              ...(c.type === "counter" && c.pin ? { pin: c.pin } : {}),
-              publicKey: (await publicKey()) as Record<string, unknown>,
-            },
-          });
-          await prepareCache(
-            lease,
-            c.password,
-            c.type === "counter" ? c.pin || undefined : undefined,
-          );
-        } catch {
-          setNotice("Action saved; prepare offline access separately.");
-        }
-      }
-      if (!online || queueCount) {
-        const p = await currentPrepared();
-        setWorking((w) => (w ? { ...w, snapshot: r.snapshot } : w));
-        setLocalActor(p?.lease.actor ?? null);
-        window.dispatchEvent(new Event("pos-offline-changed"));
-      } else if (data) {
-        qc.setQueryData(["register"], { ...data, snapshot: r.snapshot });
-        const w = await get<Working>("meta", "working");
-        if (w) {
-          const next = {
-            ...w,
-            snapshot: r.snapshot,
-            sales: r.sale ? [r.sale, ...w.sales] : w.sales,
-          };
-          await put("meta", "working", next);
-          await put("meta", "todaySales", next.sales);
-          setWorking(next);
-        }
-      }
+      if (data) qc.setQueryData(["register"], { ...data, snapshot: r.snapshot });
 
       if (r.counterAction === "Opened Counter") {
         setSelected("COUNTER");
@@ -777,7 +688,6 @@ export function POSConsole({
       let cacheFailed = false;
       try {
         await invalidateOfflineAccess(r.userId);
-        if (localActor?.id === r.userId) setLocalActor(null);
       } catch {
         cacheFailed = true;
       }
@@ -786,8 +696,8 @@ export function POSConsole({
       setNewPin("");
       setNotice(
         cacheFailed
-          ? "Staff access saved online. Local access could not be cleared; reconnect before offline use."
-          : "Staff access saved. Updated users must prepare offline access again.",
+          ? "Staff access saved online. Local credentials could not be cleared; offline access remains disabled."
+          : "Staff access saved. Updated users must sign in online; offline till access is disabled.",
       );
       await qc.invalidateQueries({ queryKey: ["admin"] });
       void qc.invalidateQueries({ queryKey: ["register"] });
@@ -858,14 +768,15 @@ export function POSConsole({
       setModal("auth");
       return;
     }
+    if (!online) {
+      setNotice(
+        "Connect to the internet to use the till. Offline access is disabled so removed staff cannot retain access.",
+      );
+      return;
+    }
     if (conflictCount) {
       setNotice("Resolve sync conflicts before changing this device's till.");
       setOfflinePanel(true);
-      return;
-    }
-    if (!online && !localActor) {
-      setNotice("Sign in offline with an account prepared on this device.");
-      setModal("auth");
       return;
     }
     const low = shortFor(c);
@@ -938,10 +849,9 @@ export function POSConsole({
   async function downloadDaily(pdf = false) {
     setExportBusy(true);
     try {
-      let all: Sale[] = online
-        ? []
-        : (working?.sales ?? []).filter((s) => istDay(s.time) === reportDay);
-      while (online) {
+      if (!online) throw Error("Connect to the internet to download a complete daily report.");
+      let all: Sale[] = [];
+      for (;;) {
         const page = await salesRead({
           data: { offset: all.length, credit: false, today: false, date: reportDay },
         });
@@ -953,11 +863,7 @@ export function POSConsole({
         return;
       }
       await exportDailyReport(all, reportDay);
-      setNotice(
-        online
-          ? `Daily report downloaded: ${all.length} bills.`
-          : "Daily report downloaded from this device only; it may be incomplete.",
-      );
+      setNotice(`Daily report downloaded: ${all.length} bills.`);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Could not download the report.");
     } finally {
@@ -967,10 +873,10 @@ export function POSConsole({
   async function exportInvoices(excel = false) {
     setExportBusy(true);
     try {
+      if (!online) throw Error("Connect to the internet to export complete invoices.");
       let all: Sale[] = [];
       let off = 0;
-      if (!online) all = working?.sales ?? [];
-      for (; online;) {
+      for (;;) {
         const page = await salesRead({ data: { offset: off, credit: false, today: true } });
         if (!page.length) break;
         all = all.concat(page);
@@ -1007,11 +913,7 @@ export function POSConsole({
           ]),
           "bandobast-sales.csv",
         );
-      setNotice(
-        online
-          ? "Today’s invoices exported from Cloud."
-          : "Device-cached invoices exported; sync before final accounting.",
-      );
+      setNotice("Today’s invoices exported from Cloud.");
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Export failed. No file was offered.");
     } finally {
@@ -1127,49 +1029,17 @@ export function POSConsole({
   return (
     <div className="pos-shell">
       {samplePreview && <SampleEOD onClose={() => setSamplePreview(false)} />}
-      {offlinePanel && can && (signed || !!localActor) && (
+      {offlinePanel && can && signed && online && (
         <OfflinePanel
           onClose={() => setOfflinePanel(false)}
           admin={isAdmin}
           online={online}
-          onPrepare={async (input) => {
-            if (queueCount || conflictCount)
-              throw Error("Sync or review pending actions before preparing this account again.");
-            const lease = await prepare({ data: input });
-            let invoices: Sale[] = [];
-            let offset = 0;
-            for (;;) {
-              const page = await salesRead({ data: { offset, credit: false, today: true } });
-              if (!page.length) break;
-              invoices.push(...page);
-              offset += page.length;
-            }
-            const fresh = await read();
-            if (fresh.snapshot) {
-              await put("meta", "working", {
-                snapshot: fresh.snapshot,
-                report: fresh.report,
-                sales: invoices,
-                completeDay: indiaDay(Date.now()),
-              });
-              await put("meta", "todaySales", invoices);
-              qc.setQueryData(["register"], fresh);
-            }
-            return lease;
-          }}
           onReview={async (ids, password) => {
             await conflictReview({ data: { ids, password } });
           }}
           onReload={async () => {
             const fresh = await read();
             qc.setQueryData(["register"], fresh);
-            if (fresh.snapshot)
-              await put("meta", "working", {
-                snapshot: fresh.snapshot,
-                report: fresh.report,
-                sales: [],
-              });
-            setLocalActor(null);
             window.dispatchEvent(new Event("pos-offline-changed"));
           }}
         />
@@ -1232,7 +1102,7 @@ export function POSConsole({
           <div className="top-right">
             <span className={"connection " + (!online ? "offline" : "")}>
               {online ? <Wifi size={14} /> : <WifiOff size={14} />}{" "}
-              {online ? "Online" : "Offline · device mode"}
+              {online ? "Online" : "Offline · online sign-in required"}
             </span>
             <button
               className="btn printer-connect"
@@ -1274,7 +1144,9 @@ export function POSConsole({
                     : "synced")
               }
               onClick={() => {
-                if (can && (signed || localActor)) setOfflinePanel(true);
+                if (can && signed && online) setOfflinePanel(true);
+                else if (!online)
+                  setNotice("Connect to the internet to sign in and verify staff access.");
                 else setModal("auth");
               }}
             >
@@ -1350,7 +1222,7 @@ export function POSConsole({
                 )}
               </div>
             </div>
-            {!signed && !localActor && hydrated && (
+            {!signed && hydrated && (
               <div className="warning">
                 Sign in to load the protected Cloud till. The floor below is empty, not sample
                 service data.{" "}
@@ -1359,7 +1231,7 @@ export function POSConsole({
                 </button>
               </div>
             )}
-            {signed && online && !useLocal && query.isPending && (
+            {signed && online && query.isPending && (
               <div className="warning">Loading the Cloud till…</div>
             )}
             {online && query.error && (
@@ -1557,8 +1429,8 @@ export function POSConsole({
                 <div className="floor-note">
                   <ShieldCheck size={16} />
                   <span>
-                    Authoritative orders, stock and logs live in Cloud. Prepared devices can work
-                    offline and save changes.
+                    Authoritative orders, stock and logs live in Cloud. Sign in online before
+                    viewing records or making changes; offline till access is disabled.
                   </span>
                 </div>
               </>
@@ -1697,16 +1569,20 @@ export function POSConsole({
                     if (!deviceReady || !can || !isAdmin)
                       throw Error("Sign in as Admin to update stock.");
                     if (conflictCount) throw Error("Resolve sync conflicts before saving stock.");
-                    if (!online && !localActor)
-                      throw Error("Sign in offline with an account prepared on this device.");
+                    if (!online)
+                      throw Error(
+                        "Connect to the internet to update stock; offline access is disabled.",
+                      );
                     return mutation.mutateAsync({ ...base, type: "stockCounts", changes });
                   }}
                   onOpen={async (id, source, pegs) => {
                     if (!deviceReady || !can || !isAdmin)
                       throw Error("Sign in as Admin to update stock.");
                     if (conflictCount) throw Error("Resolve sync conflicts before saving stock.");
-                    if (!online && !localActor)
-                      throw Error("Sign in offline with an account prepared on this device.");
+                    if (!online)
+                      throw Error(
+                        "Connect to the internet to update stock; offline access is disabled.",
+                      );
                     return mutation.mutateAsync({ ...base, type: "openBottle", id, source, pegs });
                   }}
                   onOpenFull={(id, source) => send({ ...base, type: "openBottle", id, source })}
@@ -1814,8 +1690,10 @@ export function POSConsole({
                   if (!deviceReady || !can || !isAdmin)
                     throw Error("Sign in as Admin to manage members.");
                   if (conflictCount) throw Error("Resolve sync conflicts before changing members.");
-                  if (!online && !localActor)
-                    throw Error("Sign in offline with a prepared Admin account.");
+                  if (!online)
+                    throw Error(
+                      "Connect to the internet to manage members; offline access is disabled.",
+                    );
                   return mutation.mutateAsync({ ...base, ...c });
                 }}
               />
@@ -1850,9 +1728,7 @@ export function POSConsole({
                   )}
                 </div>
                 <div className="data-card">
-                  <h2>
-                    {online ? "Completed Cloud invoices" : "Device-cached invoices · pending sync"}
-                  </h2>
+                  <h2>"Completed Cloud invoices"</h2>
                   {sales.error && <p className="warning">Could not load invoices.</p>}
                   {visibleSales?.map((s) => (
                     <div className="data-row" key={s.id}>
@@ -1889,7 +1765,11 @@ export function POSConsole({
                     </div>
                   ))}
                   {!visibleSales?.length && (
-                    <p className="empty-text">No completed invoices yet.</p>
+                    <p className="empty-text">
+                      {online
+                        ? "No completed invoices yet."
+                        : "Connect to the internet to view completed invoices."}
+                    </p>
                   )}
                   <div className="heading-actions">
                     <Btn
@@ -1921,8 +1801,8 @@ export function POSConsole({
                 )}
                 {!online && (
                   <p className="fineprint">
-                    Cloud report totals may be stale while offline. Pending sales remain in the
-                    device log until synced.
+                    Reports require an online connection. Pending legacy device events remain
+                    available for online sync and Admin review.
                   </p>
                 )}
                 <div className="data-card">
@@ -2004,9 +1884,7 @@ export function POSConsole({
                 <div className="data-card">
                   <h2>Today's membership sales</h2>
                   {!online && (
-                    <p className="stock-help">
-                      Device-cached sales only; pending online reconciliation.
-                    </p>
+                    <p className="stock-help">Membership totals require an online connection.</p>
                   )}
                   {membershipTotals.error && online && (
                     <p className="warning">Could not load membership totals.</p>
@@ -2719,14 +2597,12 @@ export function POSConsole({
           <span>
             <span className="live-dot" /> Till 01 ·{" "}
             {busy
-              ? online
-                ? "Saving to Cloud…"
-                : "Saving on device…"
-              : can
-                ? online
+              ? "Saving to Cloud…"
+              : !online
+                ? "Online access required"
+                : can
                   ? "Cloud records loaded"
-                  : "Offline device records"
-                : "Sign in required"}
+                  : "Sign in required"}
           </span>
           <span>Touch-friendly. Rush-ready.</span>
           <button
@@ -2965,12 +2841,9 @@ export function POSConsole({
                         "If an account matches this email, a password reset link has been sent. Check your inbox and spam folder.",
                       );
                     } else if (!online) {
-                      if (signup) throw Error("New accounts must be created online.");
-                      const a = await offlineLogin(email, authPassword);
-                      setLocalActor(a);
-                      setModal("");
-                      setNotice("Offline staff access verified; actions will be queued.");
-                      window.dispatchEvent(new Event("pos-offline-changed"));
+                      throw Error(
+                        "Connect to the internet to sign in. Offline staff access is disabled so revoked accounts cannot use cached records.",
+                      );
                     } else if (signup) {
                       if (authPassword.length < 12)
                         throw Error(
@@ -2995,18 +2868,6 @@ export function POSConsole({
                       });
                       if (error) throw error;
                       setSigned(true);
-                      try {
-                        const lease = await prepare({
-                          data: {
-                            password: authPassword,
-                            publicKey: (await publicKey()) as Record<string, unknown>,
-                          },
-                        });
-                        await prepareCache(lease, authPassword);
-                      } catch {
-                        setNotice("Signed in online; prepare offline access separately.");
-                      }
-                      setLocalActor(null);
                       setModal("");
                       invalidate();
                     }
@@ -3058,13 +2919,12 @@ export function POSConsole({
                   {signup ? "Already registered? Sign in" : "New staff? Create an account"}
                 </button>
               )}
-              {(signed || localActor) && (
+              {signed && (
                 <Btn
                   onClick={async () => {
                     await qc.cancelQueries();
                     qc.clear();
                     await lockOffline();
-                    setLocalActor(null);
                     await supabase.auth.signOut({ scope: "local" });
                     setSigned(false);
                     setModal("");
