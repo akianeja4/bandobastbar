@@ -1,10 +1,9 @@
 import { istDateTime } from "@/lib/pos";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { download, csv } from "@/lib/pos";
-import { entries, get, put, publicKey, prepareCache, type Working } from "@/lib/offline-store";
+import { entries, put, publicKey, prepareCache } from "@/lib/offline-store";
 import type { Lease, SyncReceipt } from "@/lib/offline-model";
-import type { DeviceEvent } from "@/lib/offline-model";
 export function OfflinePanel({
   onClose,
   onPrepare,
@@ -29,8 +28,19 @@ export function OfflinePanel({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [logs, setLogs] = useState<Awaited<ReturnType<typeof entries>>>([]);
-  const load = () => void entries().then(setLogs);
-  useEffect(load, []);
+  const [logVersion, setLogVersion] = useState(0);
+  const load = useCallback(() => setLogVersion((version) => version + 1), []);
+  useEffect(() => {
+    // Do not read staff activity at all for non-Admins, even if the dialog is open.
+    setLogs([]);
+    if (!admin) return;
+    let active = true;
+    void entries().then(
+      (records) => { if (active) setLogs(records); },
+      () => { if (active) setNotice("Could not load the local action log."); },
+    );
+    return () => { active = false; };
+  }, [admin, logVersion]);
   async function prepare() {
     setBusy(true);
     try {
@@ -53,6 +63,7 @@ export function OfflinePanel({
     }
   }
   const review = async () => {
+    if (!admin) return;
     if (
       !window.confirm(
         "Do not discard real cash sales without reconciling them. Mark all unsynced device actions as reviewed and reload Cloud? Their log stays available; no stock or table is overwritten.",

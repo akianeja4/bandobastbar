@@ -238,6 +238,29 @@ export async function entries() {
 export async function pendingEvents() {
   return (await entries()).filter((e) => e.sync_status === "queued");
 }
+/** Status controls need counts, never staff identities or action payloads. */
+export async function syncCounts() {
+  const db = await openDB();
+  return new Promise<{ queued: number; conflicts: number }>((resolve, reject) => {
+    const tx = db.transaction(["events", "receipts"]);
+    let queued = 0;
+    let conflicts = 0;
+    const cursor = tx.objectStore("events").openKeyCursor();
+    cursor.onsuccess = () => {
+      const next = cursor.result;
+      if (!next) return;
+      const receipt = tx.objectStore("receipts").get(next.key);
+      receipt.onsuccess = () => {
+        const status = (receipt.result as SyncReceipt | undefined)?.status ?? "queued";
+        if (status === "queued") queued++;
+        if (status === "conflict" || status === "rejected") conflicts++;
+        next.continue();
+      };
+    };
+    tx.oncomplete = () => { db.close(); resolve({ queued, conflicts }); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
 async function signEvent(e: Omit<DeviceEvent, "signature">) {
   const signature = await crypto.subtle.sign(
     { name: "ECDSA", hash: "SHA-256" },

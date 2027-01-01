@@ -105,7 +105,7 @@ import {
   invalidateOfflineAccess,
   get,
   put,
-  entries,
+  syncCounts,
   pendingEvents,
   appendNote,
   type Working,
@@ -492,15 +492,15 @@ export function POSConsole({
   useEffect(() => {
     if (!hydrated) return;
     const load = async () => {
-      const [w, logs, p] = await Promise.all([
+      const [w, counts, p] = await Promise.all([
         get<Working>("meta", "working"),
-        entries(),
+        syncCounts(),
         currentPrepared(),
       ]);
       setWorking(w ?? null);
       setDeviceReady(true);
-      setQueueCount(logs.filter((e) => e.sync_status === "queued").length);
-      setConflictCount(logs.filter((e) => ["conflict", "rejected"].includes(e.sync_status)).length);
+      setQueueCount(counts.queued);
+      setConflictCount(counts.conflicts);
       if (p && (!validLease(p.lease, Date.now()) || isLocked(p))) setLocalActor(null);
     };
     void load().catch(() => setDeviceReady(true));
@@ -570,7 +570,7 @@ export function POSConsole({
         if (count) setNotice("Back online — " + count + " offline actions synced");
         if (
           !(await pendingEvents()).length &&
-          !(await entries()).some((e) => ["conflict", "rejected"].includes(e.sync_status))
+          !(await syncCounts()).conflicts
         ) {
           const fresh = await read();
           qc.setQueryData(["register"], fresh);
@@ -1127,7 +1127,7 @@ export function POSConsole({
   return (
     <div className="pos-shell">
       {samplePreview && <SampleEOD onClose={() => setSamplePreview(false)} />}
-      {offlinePanel && (
+      {offlinePanel && can && (signed || !!localActor) && (
         <OfflinePanel
           onClose={() => setOfflinePanel(false)}
           admin={isAdmin}
@@ -1273,7 +1273,10 @@ export function POSConsole({
                     ? "offline"
                     : "synced")
               }
-              onClick={() => setOfflinePanel(true)}
+              onClick={() => {
+                if (can && (signed || localActor)) setOfflinePanel(true);
+                else setModal("auth");
+              }}
             >
               {syncing
                 ? "Syncing…"
