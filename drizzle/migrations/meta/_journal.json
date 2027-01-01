@@ -85,6 +85,13 @@
       "when": 1798698715894,
       "tag": "0011_credit_collection_cash_method",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798796163751,
+      "tag": "0012_scope_staff_role_checks_to_caller",
+      "breakpoints": true
     }
   ]
 }
