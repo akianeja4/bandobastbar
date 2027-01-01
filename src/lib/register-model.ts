@@ -448,7 +448,7 @@ export function applyCommand(
       )
         throw Error("Choose valid item measures for the member rates.");
       if (!members.some((m) => m.id === c.member.id) && members.length >= 1000)
-        throw Error("This offline till supports up to 1,000 members.");
+        throw Error("This till supports up to 1,000 members.");
       s.catalog.members = [...members.filter((m) => m.id !== c.member.id), c.member];
       action = "Saved member: " + c.member.number + " · " + c.member.name;
       message = "Member saved.";

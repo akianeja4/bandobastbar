@@ -108,6 +108,6 @@
 - [x] Neutralize formula-leading text in shared CSV exports while preserving numeric accounting values.
 - [x] Bind database staff-role checks to the signed-in user's own identity; migration regression checks cover own, cross-account and unauthenticated calls.
 - [x] Keep member search in memory and strip legacy member-search address parameters; signed-in browser checks passed.
-- [x] Compilation and all 208 tests passed after these selected fixes.
+- [x] Compilation and all 202 tests passed after the selected fixes.
 - [x] Disable offline sign-in, offline till commands and cached offline sales/report reads; staff must verify online after access changes. Legacy queued events remain for online review/sync.
 - [x] Added online-only revocation regression tests; prepared credentials cannot reopen cached records.
