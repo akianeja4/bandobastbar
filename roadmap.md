@@ -98,3 +98,8 @@
 # Cash credit collection
 - [ ] Add Cash received beside UPI received, with confirmation and matching payment/audit records.
 - [ ] Test collection methods, duplicate-collection protection, permissions and screen behavior without altering real credit bills.
+
+# Dependency security updates
+- [x] Apply scanner-provided recursive updates; verify locked js-yaml 4.3.3 and semver 6.3.2/7.8.6. Compilation and all 200 tests passed.
+- [ ] ExcelJS: unzipper 0.10.14 and uuid 8.3.2 remain vulnerable. Latest ExcelJS 4.4.0 excludes the required fixed versions; awaiting a compatible upstream release.
+- [ ] vite-plugin-pwa: glob 11.1.0 and its minimatch 10.2.6 remain vulnerable. Latest plugin 2.0.0 / workbox-build 7.4.1 exclude the required fixed versions; awaiting compatible upstream releases. No forced overrides applied.
