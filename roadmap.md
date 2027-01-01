@@ -103,3 +103,10 @@
 - [x] Apply scanner-provided recursive updates; verify locked js-yaml 4.3.3 and semver 6.3.2/7.8.6. Compilation and all 200 tests passed.
 - [ ] ExcelJS: unzipper 0.10.14 and uuid 8.3.2 remain vulnerable. Latest ExcelJS 4.4.0 excludes the required fixed versions; awaiting a compatible upstream release.
 - [ ] vite-plugin-pwa: glob 11.1.0 and its minimatch 10.2.6 remain vulnerable. Latest plugin 2.0.0 / workbox-build 7.4.1 exclude the required fixed versions; awaiting compatible upstream releases. No forced overrides applied.
+
+# Selected security findings
+- [x] Neutralize formula-leading text in shared CSV exports while preserving numeric accounting values.
+- [x] Bind database staff-role checks to the signed-in user's own identity; migration regression checks cover own, cross-account and unauthenticated calls.
+- [x] Keep member search in memory and strip legacy member-search address parameters; signed-in browser checks passed.
+- [x] Compilation and all 208 tests passed after these selected fixes.
+- [ ] Immediate staff revocation on disconnected devices requires an owner decision: disable offline till access, or retain the documented 24-hour offline lease limitation. Keep the finding active and preserve offline functionality pending approval.

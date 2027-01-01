@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { POSConsole, views } from "@/components/pos/console";
 export const Route = createFileRoute("/")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { view?: string; stockSearch?: string; memberSearch?: string } => ({
+  ): { view?: string; stockSearch?: string } => ({
     ...(typeof search["view"] === "string" ? { view: search["view"] } : {}),
     ...(typeof search["stockSearch"] === "string" ? { stockSearch: search["stockSearch"] } : {}),
-    ...(typeof search["memberSearch"] === "string" ? { memberSearch: search["memberSearch"] } : {}),
   }),
   head: () => ({
     meta: [
@@ -30,6 +30,20 @@ export const Route = createFileRoute("/")({
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const [memberSearch, setMemberSearch] = useState("");
+  useEffect(() => {
+    // Remove private search terms from older bookmarked URLs without using them.
+    if (new URLSearchParams(window.location.search).has("memberSearch")) {
+      void navigate({
+        to: ".",
+        search: {
+          ...(search.view ? { view: search.view } : {}),
+          ...(search.stockSearch ? { stockSearch: search.stockSearch } : {}),
+        },
+        replace: true,
+      });
+    }
+  }, [navigate, search]);
   const view = views.includes(search.view ?? "") ? search.view! : "floor";
   return (
     <POSConsole
@@ -43,14 +57,8 @@ function Index() {
           replace: true,
         })
       }
-      memberSearch={search.memberSearch ?? ""}
-      onMemberSearch={(value) =>
-        void navigate({
-          to: ".",
-          search: { view, ...(value ? { memberSearch: value } : {}) },
-          replace: true,
-        })
-      }
+      memberSearch={memberSearch}
+      onMemberSearch={setMemberSearch}
     />
   );
 }

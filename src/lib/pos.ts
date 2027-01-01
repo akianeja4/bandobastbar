@@ -281,9 +281,15 @@ export function download(text: string, name: string, type = "text/csv;charset=ut
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+function csvCell(value: string | number) {
+  const text = String(value);
+  // Quoting alone does not prevent spreadsheet formula execution.
+  const safe = typeof value === "string" && /^[\s\uFEFF]*[=+\-@]/u.test(text) ? "'" + text : text;
+  return '"' + safe.replaceAll('"', '""') + '"';
+}
 export const csv = (rows: (string | number)[][]) =>
   "\uFEFF" +
-  rows.map((r) => r.map((v) => '"' + String(v).replaceAll('"', '""') + '"').join(",")).join("\r\n");
+  rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
 export async function hash(value: string) {
   const data = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(data), (x) => x.toString(16).padStart(2, "0")).join("");
